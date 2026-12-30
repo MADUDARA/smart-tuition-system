@@ -1,0 +1,300 @@
+/* Global CSS for proper z-index stacking and scrollbar positioning */
+
+/* Reset and base styles */
+* {
+  box-sizing: border-box;
+}
+
+html {
+  scroll-behavior: smooth;
+}
+
+body {
+  margin: 0;
+  padding: 0;
+  font-family: 'Inter', 'Noto Sans Sinhala', 'Noto Sans Tamil', -apple-system, BlinkMacSystemFont, 'Segoe UI', 'Roboto', 'Oxygen',
+    'Ubuntu', 'Cantarell', 'Fira Sans', 'Droid Sans', 'Helvetica Neue',
+    sans-serif;
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+  position: relative;
+  z-index: 0;
+}
+
+/* Ensure proper stacking context for all containers */
+#root {
+  position: relative;
+  z-index: 1;
+  min-height: 100vh;
+}
+
+/* Global scrollbar styles */
+::-webkit-scrollbar {
+  width: 8px;
+  height: 8px;
+}
+
+::-webkit-scrollbar-track {
+  background: #f1f1f1;
+  border-radius: 4px;
+}
+
+::-webkit-scrollbar-thumb {
+  background: #888;
+  border-radius: 4px;
+  transition: background 0.3s ease;
+}
+
+::-webkit-scrollbar-thumb:hover {
+  background: #666;
+}
+
+/* Dark mode scrollbar styles */
+.dark-mode ::-webkit-scrollbar-track {
+  background: #1a1a1a;
+}
+
+.dark-mode ::-webkit-scrollbar-thumb {
+  background: #333;
+}
+
+.dark-mode ::-webkit-scrollbar-thumb:hover {
+  background: #444;
+}
+
+/* Ensure scrollable content doesn't interfere with fixed navbar */
+.main-content {
+  position: relative;
+  z-index: 1;
+  margin-top: 70px;
+  min-height: calc(100vh - 70px);
+}
+
+/* Override any conflicting z-index on main containers */
+.MuiContainer-root,
+.MuiBox-root {
+  position: relative;
+  z-index: auto;
+}
+
+/* Specific fixes for Material-UI components that might have z-index conflicts */
+.MuiPaper-root {
+  position: relative;
+  z-index: auto;
+}
+
+/* Ensure proper layering for dialogs and modals */
+.MuiDialog-root {
+  z-index: 10000 !important;
+}
+
+.MuiMenu-root {
+  z-index: 10001 !important;
+}
+
+.MuiPopover-root {
+  z-index: 10003 !important;
+}
+
+.MuiAutocomplete-popper {
+  z-index: 10004 !important;
+}
+
+.MuiTooltip-popper {
+  z-index: 10005 !important;
+}
+
+.MuiSnackbar-root {
+  z-index: 10010 !important;
+}
+
+/* Keep browser autofill readable and aligned with Dark Mode inputs */
+.dark-mode input:-webkit-autofill,
+.dark-mode input:-webkit-autofill:hover,
+.dark-mode input:-webkit-autofill:focus,
+.dark-mode textarea:-webkit-autofill,
+.dark-mode select:-webkit-autofill {
+  -webkit-box-shadow: 0 0 0 1000px #0F172A inset !important;
+  -webkit-text-fill-color: #F8FAFC !important;
+  caret-color: #F8FAFC !important;
+  transition: background-color 5000s ease-in-out 0s;
+}
+
+/* Organization Theme CSS Custom Properties (fallbacks before JS hydration) */
+:root {
+  --org-navbar-bg: #FFFFFF;
+  --org-navbar-text: #0F172A;
+  --org-navbar-muted: #64748B;
+  --org-navbar-border: rgba(15, 23, 42, 0.12);
+  --org-navbar-hover: rgba(15, 23, 42, 0.06);
+
+  --org-sidebar-bg: #FFFFFF;
+  --org-sidebar-text: #0F172A;
+  --org-sidebar-muted: #64748B;
+  --org-sidebar-border: rgba(15, 23, 42, 0.12);
+  --org-sidebar-hover: rgba(15, 23, 42, 0.06);
+  --org-sidebar-active-bg: rgba(79, 70, 229, 0.12);
+  --org-sidebar-active-text: #4F46E5;
+
+  --org-page-bg: #F8FAFC;
+  --org-page-text: #0F172A;
+  --org-page-muted: #64748B;
+
+  --org-card-bg: #FFFFFF;
+  --org-card-text: #0F172A;
+  --org-card-muted: #64748B;
+  --org-card-border: rgba(15, 23, 42, 0.12);
+
+  --org-primary: #4F46E5;
+  --org-primary-dark: #3730A3;
+  --org-primary-light: #6366F1;
+  --org-primary-soft: rgba(79, 70, 229, 0.12);
+  --org-primary-border: rgba(79, 70, 229, 0.32);
+  --org-primary-shadow: rgba(79, 70, 229, 0.28);
+  --org-primary-text: #FFFFFF;
+
+  --org-secondary: #0D9488;
+  --org-secondary-dark: #0F766E;
+  --org-secondary-soft: rgba(13, 148, 136, 0.12);
+  --org-secondary-border: rgba(13, 148, 136, 0.32);
+  --org-secondary-text: #FFFFFF;
+}
+
+/* Scoped per-area custom theme overrides (active only when customized away from default) */
+body.custom-page-bg main,
+body.custom-page-bg .org-page-surface {
+  background: var(--org-page-bg) !important;
+  background-color: var(--org-page-bg) !important;
+}
+
+body.custom-card-bg main .MuiCard-root:not([data-theme-preview="true"]),
+body.custom-card-bg main .MuiPaper-root:not([data-theme-preview="true"]),
+body.custom-card-bg main .MuiTableContainer-root:not([data-theme-preview="true"]),
+body.custom-card-bg .MuiDialog-paper:not([data-theme-preview="true"]),
+body.custom-card-bg .MuiDialog-paper .MuiDialogContent-root {
+  background: var(--org-card-bg) !important;
+  background-color: var(--org-card-bg) !important;
+  border-color: var(--org-card-border) !important;
+  color: var(--org-card-text);
+}
+
+body.custom-card-bg main .MuiCard-root:not([data-theme-preview="true"]) .MuiTypography-h4,
+body.custom-card-bg main .MuiCard-root:not([data-theme-preview="true"]) .MuiTypography-h5,
+body.custom-card-bg main .MuiCard-root:not([data-theme-preview="true"]) .MuiTypography-h6,
+body.custom-card-bg main .MuiCard-root:not([data-theme-preview="true"]) .MuiTypography-subtitle1,
+body.custom-card-bg main .MuiCard-root:not([data-theme-preview="true"]) .MuiTypography-subtitle2 {
+  color: var(--org-card-text) !important;
+}
+
+body.custom-card-bg main .MuiCard-root:not([data-theme-preview="true"]) .MuiTypography-body2,
+body.custom-card-bg main .MuiCard-root:not([data-theme-preview="true"]) .MuiTypography-caption {
+  color: var(--org-card-muted);
+}
+
+/* Primary accent across pages AND Portal popups/dialogs/steppers/inputs */
+body.custom-primary .MuiButton-containedPrimary:not([data-theme-preview="true"]) {
+  background: linear-gradient(135deg, var(--org-primary) 0%, var(--org-primary-dark) 100%) !important;
+  color: var(--org-primary-text) !important;
+  box-shadow: 0 6px 16px var(--org-primary-shadow) !important;
+}
+
+body.custom-primary .MuiButton-outlinedPrimary:not([data-theme-preview="true"]) {
+  border-color: var(--org-primary) !important;
+  color: var(--org-primary) !important;
+}
+
+body.custom-primary .MuiButton-outlinedPrimary:not([data-theme-preview="true"]):hover {
+  background-color: var(--org-primary-soft) !important;
+  border-color: var(--org-primary-dark) !important;
+}
+
+body.custom-primary .MuiStepIcon-root.Mui-active,
+body.custom-primary .MuiStepIcon-root.Mui-completed {
+  color: var(--org-primary) !important;
+}
+
+body.custom-primary .MuiStepLabel-label.Mui-active {
+  color: var(--org-primary) !important;
+}
+
+body.custom-primary .MuiCheckbox-root.Mui-checked,
+body.custom-primary .MuiRadio-root.Mui-checked,
+body.custom-primary .MuiCircularProgress-colorPrimary {
+  color: var(--org-primary) !important;
+}
+
+body.custom-primary .MuiOutlinedInput-root.Mui-focused .MuiOutlinedInput-notchedOutline {
+  border-color: var(--org-primary) !important;
+}
+
+body.custom-primary .MuiInputLabel-root.Mui-focused {
+  color: var(--org-primary) !important;
+}
+
+body.custom-primary .MuiSwitch-switchBase.Mui-checked {
+  color: var(--org-primary) !important;
+}
+
+body.custom-primary .MuiSwitch-switchBase.Mui-checked + .MuiSwitch-track {
+  background-color: var(--org-primary) !important;
+}
+
+body.custom-primary .MuiTabs-indicator {
+  background-color: var(--org-primary) !important;
+}
+
+body.custom-primary .MuiTab-root.Mui-selected {
+  color: var(--org-primary) !important;
+}
+
+body.custom-secondary .MuiButton-containedSecondary:not([data-theme-preview="true"]) {
+  background: linear-gradient(135deg, var(--org-secondary) 0%, var(--org-secondary-dark) 100%) !important;
+  color: var(--org-secondary-text) !important;
+}
+
+/* Global Cross-Device Responsiveness Guardrails (Phones, Tablets, Small Laptops, Desktops) */
+html,
+body,
+#root {
+  max-width: 100%;
+  overflow-x: hidden;
+}
+
+img,
+video,
+canvas {
+  max-width: 100%;
+}
+
+/* Ensure every data table scrolls horizontally on mobile & small screens without causing page overflow */
+.MuiTableContainer-root {
+  max-width: 100%;
+  overflow-x: auto;
+  -webkit-overflow-scrolling: touch;
+}
+
+/* Smooth scrollable tabs on narrow screens */
+.MuiTabs-scroller {
+  overflow-x: auto !important;
+}
+
+@media (max-width: 600px) {
+  .MuiDialog-paper:not(.MuiDialog-paperFullScreen) {
+    margin: 12px !important;
+    width: calc(100vw - 24px) !important;
+    max-width: calc(100vw - 24px) !important;
+    max-height: calc(100vh - 24px) !important;
+  }
+
+  .MuiDialogActions-root {
+    flex-wrap: wrap;
+    gap: 8px;
+  }
+
+  .MuiTablePagination-toolbar {
+    flex-wrap: wrap;
+    justify-content: center;
+    padding-left: 8px !important;
+    padding-right: 8px !important;
+  }
+}

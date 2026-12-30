@@ -1,1 +1,23 @@
-node_modules
+# Dependencies
+node_modules/
+
+# Environment & Secrets
+.env
+.env.*
+backend/.env
+web/.env
+backend/config/client_secret_*.json
+backend/config/gmail-config.json
+backend/config/token.json
+backend/config/processed-emails.json
+
+# Python bytecode
+__pycache__/
+*.pyc
+*.pyo
+
+# Build & Logs
+web/build/
+*.log
+.DS_Store
+Thumbs.db

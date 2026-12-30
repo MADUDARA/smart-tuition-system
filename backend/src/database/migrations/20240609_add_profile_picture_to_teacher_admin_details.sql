@@ -1,0 +1,1 @@
+ALTER TABLE teacher_admin_details ADD COLUMN profile_picture_path VARCHAR(255); 

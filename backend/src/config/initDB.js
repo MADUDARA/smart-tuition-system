@@ -1,36 +1,97 @@
-const { pool } = require('./database');
+const sequelize = require('./database');
+const { User } = require('../models');
+const bcrypt = require('bcryptjs');
 
-const initDB = async () => {
+const initDb = async () => {
   try {
-    // Create users table
-    await pool.query(`
-      CREATE TABLE IF NOT EXISTS users (
-        id SERIAL PRIMARY KEY,
-        name VARCHAR(255) NOT NULL,
-        email VARCHAR(255) UNIQUE NOT NULL,
-        password VARCHAR(255) NOT NULL,
-        role VARCHAR(50) NOT NULL CHECK (role IN ('superAdmin', 'subAdmin', 'teachersAdmin', 'teacher', 'student')),
-        created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
-        updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
-      );
+    // Drop views first to allow table alterations
+    await sequelize.query('DROP VIEW IF EXISTS sub_admin_view CASCADE;');
+    await sequelize.query('DROP VIEW IF EXISTS teacher_details_view CASCADE;');
+
+    // Add status column if it doesn't exist
+    await sequelize.query(`
+      DO $$ 
+      BEGIN 
+        IF NOT EXISTS (
+          SELECT 1 
+          FROM information_schema.columns 
+          WHERE table_name = 'users' 
+          AND column_name = 'status'
+        ) THEN
+          ALTER TABLE users ADD COLUMN status VARCHAR(20) NOT NULL DEFAULT 'active';
+        END IF;
+      END $$;
     `);
 
-    // Create index on email for faster lookups
-    await pool.query(`
-      CREATE INDEX IF NOT EXISTS idx_users_email ON users(email);
+    // Sync all models without altering the table structure
+    await sequelize.sync({ alter: false });
+    console.log('Database synchronized successfully');
+
+    // Check if super admin exists
+    const superAdmin = await User.findOne({
+      where: { role: 'superAdmin' }
+    });
+
+    // Create super admin only if it doesn't exist
+    if (!superAdmin) {
+      await User.create({
+        id: 'Gen_Super-admin_001',
+        name: 'Super Admin',
+        email: 'superadmin@example.com',
+        password: 'Admin@123',
+        role: 'superAdmin',
+        status: 'active'
+      });
+      console.log('Super admin created successfully');
+    }
+
+    // Recreate the views after table alterations
+    await sequelize.query(`
+      CREATE OR REPLACE VIEW sub_admin_view AS
+      SELECT 
+        u.id,
+        u.name,
+        u.email,
+        u.role,
+        u.status,
+        u.created_at,
+        u.updated_at,
+        u.phone,
+        sd.address,
+        sd.id_card_path
+      FROM users u
+      LEFT JOIN sub_admin_details sd ON u.id = sd.user_id
+      WHERE u.role = 'subAdmin';
     `);
 
-    // Insert a test super admin user (password will be hashed by the application)
-    await pool.query(`
-      INSERT INTO users (name, email, password, role) 
-      VALUES ('Super Admin', 'admin@example.com', '$2a$10$X7J3Y5Z8A9B0C1D2E3F4G5H6I7J8K9L0M1N2O3P4Q5R6S7T8U9V0W1X2Y3Z4', 'superAdmin');
+    await sequelize.query(`
+      CREATE OR REPLACE VIEW teacher_details_view AS
+      SELECT 
+        u.id,
+        u.name,
+        u.email,
+        u.role,
+        u.status,
+        u.created_at,
+        u.updated_at,
+        u.phone,
+        td.address,
+        td.subjects,
+        td.qualification,
+        td.experience,
+        td.description,
+        td.status as teacher_status,
+        td.id_card_path
+      FROM users u
+      LEFT JOIN teacher_details td ON u.id = td.user_id
+      WHERE u.role = 'teacher';
     `);
 
-    console.log('Database tables created successfully');
+    console.log('Database initialized successfully');
   } catch (error) {
     console.error('Error initializing database:', error);
     throw error;
   }
 };
 
-module.exports = initDB; 
+module.exports = initDb; 

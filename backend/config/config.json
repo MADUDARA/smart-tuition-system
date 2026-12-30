@@ -1,0 +1,26 @@
+{
+    "development": {
+        "username": "postgres",
+        "password": "UDAra*1998",
+        "database": "tuition_management",
+        "host": "localhost",
+        "port": 5421,
+        "dialect": "postgres"
+    },
+    "test": {
+        "username": "postgres",
+        "password": "UDAra*1998",
+        "database": "tuition_management_test",
+        "host": "localhost",
+        "port": 5421,
+        "dialect": "postgres"
+    },
+    "production": {
+        "username": "postgres",
+        "password": "UDAra*1998",
+        "database": "tuition_management",
+        "host": "localhost",
+        "port": 5421,
+        "dialect": "postgres"
+    }
+}

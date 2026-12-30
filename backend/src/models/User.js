@@ -1,49 +1,124 @@
+const { DataTypes } = require('sequelize');
+const sequelize = require('../config/database');
 const bcrypt = require('bcryptjs');
-const { pool } = require('../config/database');
 
-class User {
-    static async create({ name, email, password, role }) {
-        try {
-            const hashedPassword = await bcrypt.hash(password, 10);
-            const result = await pool.query(
-                `INSERT INTO users (name, email, password, role)
-         VALUES ($1, $2, $3, $4)
-         RETURNING id, name, email, role, created_at`,
-                [name, email, hashedPassword, role]
-            );
-            return result.rows[0];
-        } catch (error) {
-            throw error;
-        }
+const User = sequelize.define('User', {
+  id: {
+    type: DataTypes.STRING(50),
+    primaryKey: true,
+    allowNull: false,
+    defaultValue: () => {
+      const timestamp = Date.now().toString();
+      return `STU${timestamp.slice(-6).padStart(6, '0')}`;
     }
+  },
+  name: {
+    type: DataTypes.STRING(100),
+    allowNull: false,
+    validate: {
+      notEmpty: true
+    }
+  },
+  email: {
+    type: DataTypes.STRING(100),
+    allowNull: false,
+    unique: true,
+    validate: {
+      isEmail: true
+    }
+  },
+  password: {
+    type: DataTypes.STRING(100),
+    allowNull: false
+  },
+  phone: {
+    type: DataTypes.STRING(20),
+    allowNull: true
+  },
+  role: {
+    type: DataTypes.STRING(20),
+    allowNull: false,
+    defaultValue: 'student',
+    validate: {
+      isIn: [['superAdmin', 'subAdmin', 'teachersAdmin', 'former_teachersAdmin', 'teacher', 'student', 'parent', 'customAdmin', 'customUser']]
+    }
+  },
+  custom_type_key: {
+    type: DataTypes.STRING(64),
+    allowNull: true
+  },
+  status: {
+    type: DataTypes.STRING(20),
+    allowNull: false,
+    defaultValue: 'active',
+    validate: {
+      isIn: [['active', 'inactive', 'blocked']]
+    }
+  },
+  created_at: {
+    type: DataTypes.DATE,
+    defaultValue: DataTypes.NOW
+  },
+  updated_at: {
+    type: DataTypes.DATE,
+    defaultValue: DataTypes.NOW
+  }
+}, {
+  tableName: 'users',
+  timestamps: true,
+  createdAt: 'created_at',
+  updatedAt: 'updated_at',
+  hooks: {
+    beforeCreate: async (user) => {
+      if (user.email) {
+        user.email = user.email.trim().toLowerCase();
+      }
+      if (user.password) {
+        user.password = await bcrypt.hash(user.password, 10);
+      }
+    },
+    beforeUpdate: async (user) => {
+      if (user.changed('email') && user.email) {
+        user.email = user.email.trim().toLowerCase();
+      }
+      if (user.changed('password')) {
+        user.password = await bcrypt.hash(user.password, 10);
+      }
+    }
+  }
+});
 
-    static async findByEmail(email) {
-        try {
-            const result = await pool.query(
-                'SELECT * FROM users WHERE email = $1',
-                [email]
-            );
-            return result.rows[0];
-        } catch (error) {
-            throw error;
-        }
-    }
-
-    static async findById(id) {
-        try {
-            const result = await pool.query(
-                'SELECT id, name, email, role, created_at FROM users WHERE id = $1',
-                [id]
-            );
-            return result.rows[0];
-        } catch (error) {
-            throw error;
-        }
-    }
-
-    static async comparePassword(candidatePassword, hashedPassword) {
-        return bcrypt.compare(candidatePassword, hashedPassword);
-    }
-}
+User.associate = (models) => {
+  User.hasOne(models.SubAdminDetail, {
+    foreignKey: 'user_id',
+    as: 'subAdminDetail'
+  });
+  User.hasOne(models.SubAdminBankAccount, {
+    foreignKey: 'user_id',
+    as: 'subAdminBankAccount'
+  });
+  User.hasOne(models.TeacherAdminDetail, {
+    foreignKey: 'user_id',
+    as: 'teacherAdminDetail'
+  });
+  User.hasOne(models.TeacherDetail, {
+    foreignKey: 'user_id',
+    as: 'teacherDetail'
+  });
+  User.hasOne(models.StudentDetail, {
+    foreignKey: 'user_id',
+    as: 'studentDetail'
+  });
+  
+  // Admin-Teacher Relationship associations
+  User.hasMany(models.AdminTeacherRelationship, {
+    foreignKey: 'admin_id',
+    as: 'adminRelationships'
+  });
+  User.hasMany(models.AdminTeacherRelationship, {
+    foreignKey: 'teacher_id',
+    as: 'teacherRelationships'
+  });
+};
 
 module.exports = User; 
