@@ -8,11 +8,19 @@ const initDb = async () => {
     await sequelize.query('DROP VIEW IF EXISTS sub_admin_view CASCADE;');
     await sequelize.query('DROP VIEW IF EXISTS teacher_details_view CASCADE;');
 
-    // Add status column if it doesn't exist
+    // Sync all models first so tables exist on brand-new cloud databases
+    await sequelize.sync({ alter: false });
+    console.log('Database synchronized successfully');
+
+    // Add status column if an existing legacy users table lacks it
     await sequelize.query(`
       DO $$ 
       BEGIN 
-        IF NOT EXISTS (
+        IF EXISTS (
+          SELECT 1
+          FROM information_schema.tables
+          WHERE table_name = 'users'
+        ) AND NOT EXISTS (
           SELECT 1 
           FROM information_schema.columns 
           WHERE table_name = 'users' 
@@ -22,10 +30,6 @@ const initDb = async () => {
         END IF;
       END $$;
     `);
-
-    // Sync all models without altering the table structure
-    await sequelize.sync({ alter: false });
-    console.log('Database synchronized successfully');
 
     // Check if super admin exists
     const superAdmin = await User.findOne({

@@ -47,18 +47,34 @@ const organizationSettingsRoutes = require('./routes/organizationSettingsRoutes'
 const customAccountRoutes = require('./routes/customAccountRoutes');
 const deviceRequestRoutes = require('./routes/deviceRequestRoutes');
 const studentAccessRoutes = require('./routes/studentAccessRoutes');
+const fs = require('fs');
 const path = require('path');
 const os = require('os');
 const db = require('./models');
 
+// Ensure upload directories exist on fresh cloud containers
+const uploadsRoot = path.join(__dirname, '../uploads');
+for (const sub of ['', 'recordings', 'bank-slips', 'live-chat', 'mcq-crops/drawn']) {
+  fs.mkdirSync(path.join(uploadsRoot, sub), { recursive: true });
+}
+
 const app = express();
+app.set('trust proxy', 1);
 const server = http.createServer(app);
 
-// Allow localhost + any device on the same private Wi-Fi/LAN/VPN network (192.168.x.x, 10.x.x.x, 172.16-31.x.x, 100.64-127.x.x, *.local)
+// Allow configured production origins (GitHub Pages / custom domains) + localhost + private LAN origins
+const extraAllowedOrigins = new Set(
+  [process.env.FRONTEND_URL, ...(String(process.env.CORS_ORIGINS || '').split(','))]
+    .map((o) => String(o || '').trim().replace(/\/+$/, ''))
+    .filter(Boolean)
+);
+
 const isAllowedCorsOrigin = (origin) => {
   if (!origin) return true;
-  if (process.env.FRONTEND_URL && origin === process.env.FRONTEND_URL) return true;
-  return /^https?:\/\/(localhost|127\.0\.0\.1|\[::1\]|192\.168\.\d{1,3}\.\d{1,3}|10\.\d{1,3}\.\d{1,3}\.\d{1,3}|172\.(?:1[6-9]|2\d|3[0-1])\.\d{1,3}\.\d{1,3}|100\.(?:6[4-9]|[7-9]\d|1[01]\d|12[0-7])\.\d{1,3}\.\d{1,3}|[a-z0-9-]+\.local)(:\d+)?$/i.test(origin);
+  const cleanOrigin = String(origin).trim().replace(/\/+$/, '');
+  if (extraAllowedOrigins.has(cleanOrigin)) return true;
+  if (/^https:\/\/[a-z0-9-]+\.github\.io$/i.test(cleanOrigin)) return true;
+  return /^https?:\/\/(localhost|127\.0\.0\.1|\[::1\]|192\.168\.\d{1,3}\.\d{1,3}|10\.\d{1,3}\.\d{1,3}\.\d{1,3}|172\.(?:1[6-9]|2\d|3[0-1])\.\d{1,3}\.\d{1,3}|100\.(?:6[4-9]|[7-9]\d|1[01]\d|12[0-7])\.\d{1,3}\.\d{1,3}|[a-z0-9-]+\.local)(:\d+)?$/i.test(cleanOrigin);
 };
 
 // Socket.IO setup (supports LAN origins + binary live stream relay fallback chunks)
@@ -120,12 +136,15 @@ app.use(express.urlencoded({ extended: true, limit: '10mb' }));
 // Serve static files from uploads directory
 app.use('/uploads', express.static(path.join(__dirname, '../uploads')));
 
-// Basic route for testing
+// Root & Health check endpoints
+app.get('/', (req, res) => {
+  res.json({ status: 'ok', service: 'Smart Tuition System API', timestamp: new Date().toISOString() });
+});
+
 app.get('/api/test', (req, res) => {
   res.json({ message: 'API is working!' });
 });
 
-// Health check endpoint
 app.get('/api/health', (req, res) => {
   res.json({ status: 'ok', timestamp: new Date().toISOString() });
 });
@@ -204,8 +223,8 @@ app.use((err, req, res, next) => {
   });
 });
 
-// Start server
-const PORT = 5000; // Explicitly set to 5000
+// Start server (uses cloud PORT on Render/Railway or 5000 locally)
+const PORT = Number(process.env.PORT) || 5000;
 
 const startServer = async () => {
   try {

@@ -1,0 +1,45 @@
+services:
+  - type: web
+    name: smart-tuition-backend
+    runtime: node
+    plan: free
+    rootDir: backend
+    buildCommand: npm install
+    startCommand: npm start
+    healthCheckPath: /api/health
+    autoDeploy: true
+    envVars:
+      - key: NODE_ENV
+        value: production
+      - key: DB_SSL
+        value: "true"
+      - key: DATABASE_URL
+        fromDatabase:
+          name: smart-tuition-db
+          property: connectionString
+      - key: FRONTEND_URL
+        value: https://madudara.github.io
+      - key: CORS_ORIGINS
+        value: https://madudara.github.io
+      - key: JWT_SECRET
+        generateValue: true
+      - key: PAYHERE_SANDBOX
+        value: "true"
+      - key: PAYHERE_MERCHANT_ID
+        sync: false
+      - key: PAYHERE_MERCHANT_SECRET
+        sync: false
+      - key: STRIPE_SECRET_KEY
+        sync: false
+      - key: GEMINI_API_KEY
+        sync: false
+      - key: EMAIL_USER
+        sync: false
+      - key: EMAIL_PASS
+        sync: false
+
+databases:
+  - name: smart-tuition-db
+    databaseName: tuition_management
+    user: smart_tuition_user
+    plan: free
