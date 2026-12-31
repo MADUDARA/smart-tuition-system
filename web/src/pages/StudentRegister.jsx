@@ -375,6 +375,7 @@ const StudentRegister = () => {
         '& .MuiInputLabel-root': { color: colors.textMuted },
         '& .MuiInputLabel-root.Mui-focused': { color: colors.brand },
         '& .MuiSelect-icon': { color: colors.textMuted },
+        '& .MuiAutocomplete-popupIndicator, & .MuiAutocomplete-clearIndicator': { color: colors.textMuted },
         '& .MuiFormHelperText-root': { color: colors.textMuted },
     };
 
@@ -981,6 +982,7 @@ const StudentRegister = () => {
                                             <Grid item xs={12} sm={6}>
                                                 <Autocomplete
                                                     freeSolo
+                                                    forcePopupIcon
                                                     options={cityOptions}
                                                     getOptionLabel={(opt) => (typeof opt === 'string' ? opt : opt.label || opt.town || '')}
                                                     value={formData.city}
@@ -1041,6 +1043,7 @@ const StudentRegister = () => {
                                             <Grid item xs={12}>
                                                 <Autocomplete
                                                     freeSolo
+                                                    forcePopupIcon
                                                     options={schoolOptions}
                                                     value={formData.school_name}
                                                     inputValue={formData.school_name}
