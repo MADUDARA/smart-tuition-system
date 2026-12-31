@@ -98,6 +98,7 @@ const Teachers = () => {
     description: '',
     profileImage: null,
   });
+  const [formErrors, setFormErrors] = useState({});
   const [imagePreview, setImagePreview] = useState(null);
   const [qrCodeUrl, setQrCodeUrl] = useState('');
   const [idCardPreview, setIdCardPreview] = useState(null);
@@ -527,6 +528,7 @@ const Teachers = () => {
     }
     setIdCardPreview(null);
     setQrCodeUrl('');
+    setFormErrors({});
     setActiveStep(0);
     setOpenDialog(true);
   };
@@ -551,10 +553,62 @@ const Teachers = () => {
     setImagePreview(null);
     setIdCardPreview(null);
     setQrCodeUrl('');
+    setFormErrors({});
     setActiveStep(0);
   };
 
+  const validateTeacherForm = () => {
+    const errs = {};
+    const nameVal = String(form.name || '').trim();
+    const emailVal = String(form.email || '').trim();
+    const passwordVal = String(form.password || '');
+    const phoneDigits = String(form.phone || '').replace(/\D/g, '');
+    const addressVal = String(form.address || '').trim();
+    const subjectVal = String(form.subjects || '').trim();
+    const qualVal = String(form.qualification || '').trim();
+
+    if (!nameVal || nameVal.length < 2) {
+      errs.name = 'Name is required (at least 2 characters)';
+    }
+    if (!emailVal || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(emailVal)) {
+      errs.email = 'Please enter a valid email address';
+    }
+    if (!editTeacher) {
+      if (!passwordVal || passwordVal.length < 6) {
+        errs.password = 'Password is required (at least 6 characters)';
+      }
+    } else if (passwordVal && passwordVal.length < 6) {
+      errs.password = 'New password must be at least 6 characters';
+    }
+    if (phoneDigits.length < 9) {
+      errs.phone = 'Please enter a valid phone number';
+    }
+    if (!addressVal) {
+      errs.address = 'Address is required';
+    }
+    if (!subjectVal) {
+      errs.subjects = 'Please select a subject';
+    }
+    if (!qualVal) {
+      errs.qualification = 'Qualification is required';
+    }
+
+    setFormErrors(errs);
+    if (Object.keys(errs).length > 0) {
+      setSnackbar({
+        open: true,
+        message: 'Please fill in all required fields before proceeding to the next step',
+        severity: 'error',
+      });
+      return false;
+    }
+    return true;
+  };
+
   const handleNext = () => {
+    if (activeStep === 0 && !validateTeacherForm()) {
+      return;
+    }
     setActiveStep((prevActiveStep) => prevActiveStep + 1);
   };
 
@@ -598,7 +652,12 @@ const Teachers = () => {
                 fullWidth
                 label="Name"
                 value={form.name}
-                onChange={e => setForm({ ...form, name: e.target.value })}
+                onChange={e => {
+                  setForm({ ...form, name: e.target.value });
+                  if (formErrors.name) setFormErrors(prev => ({ ...prev, name: '' }));
+                }}
+                error={!!formErrors.name}
+                helperText={formErrors.name || ''}
                 required
               sx={{
                 '& .MuiOutlinedInput-root': {
@@ -625,7 +684,12 @@ const Teachers = () => {
                 fullWidth
                 label="Email"
                 value={form.email}
-                onChange={e => setForm({ ...form, email: e.target.value })}
+                onChange={e => {
+                  setForm({ ...form, email: e.target.value });
+                  if (formErrors.email) setFormErrors(prev => ({ ...prev, email: '' }));
+                }}
+                error={!!formErrors.email}
+                helperText={formErrors.email || ''}
                 required
               sx={{
                 '& .MuiOutlinedInput-root': {
@@ -653,13 +717,18 @@ const Teachers = () => {
                 label={editTeacher ? 'Password (Saved — Enter New to Change)' : 'Password'}
                 placeholder={editTeacher ? '•••••••• (saved — leave blank to keep current)' : 'Enter password'}
                 helperText={
-                  editTeacher
+                  formErrors.password ||
+                  (editTeacher
                     ? 'Existing password is encrypted for security. Leave blank to keep it, or type a new one to change it.'
-                    : ''
+                    : '')
                 }
+                error={!!formErrors.password}
                 type={showPassword ? 'text' : 'password'}
                 value={form.password}
-                onChange={e => setForm({ ...form, password: e.target.value })}
+                onChange={e => {
+                  setForm({ ...form, password: e.target.value });
+                  if (formErrors.password) setFormErrors(prev => ({ ...prev, password: '' }));
+                }}
                 required={!editTeacher}
                 InputLabelProps={editTeacher ? { shrink: true } : undefined}
                 InputProps={{
@@ -700,7 +769,12 @@ const Teachers = () => {
                 fullWidth
                 label="Phone"
                 value={form.phone}
-                onChange={e => setForm({ ...form, phone: e.target.value })}
+                onChange={e => {
+                  setForm({ ...form, phone: e.target.value });
+                  if (formErrors.phone) setFormErrors(prev => ({ ...prev, phone: '' }));
+                }}
+                error={!!formErrors.phone}
+                helperText={formErrors.phone || ''}
                 required
               sx={{
                 '& .MuiOutlinedInput-root': {
@@ -727,7 +801,12 @@ const Teachers = () => {
                 fullWidth
                 label="Address"
                 value={form.address}
-                onChange={e => setForm({ ...form, address: e.target.value })}
+                onChange={e => {
+                  setForm({ ...form, address: e.target.value });
+                  if (formErrors.address) setFormErrors(prev => ({ ...prev, address: '' }));
+                }}
+                error={!!formErrors.address}
+                helperText={formErrors.address || ''}
                 required
               sx={{
                 '& .MuiOutlinedInput-root': {
@@ -750,12 +829,15 @@ const Teachers = () => {
                 },
               }}
             />
-            <FormControl fullWidth>
+            <FormControl fullWidth required error={!!formErrors.subjects}>
               <InputLabel sx={{ color: darkMode ? '#b0b0b0' : '#546e7a' }}>Subject</InputLabel>
               <Select
                 value={form.subjects}
-                onChange={e => setForm({ ...form, subjects: e.target.value })}
-                label="Subject"
+                onChange={e => {
+                  setForm({ ...form, subjects: e.target.value });
+                  if (formErrors.subjects) setFormErrors(prev => ({ ...prev, subjects: '' }));
+                }}
+                label="Subject *"
                 sx={{
                   '& .MuiOutlinedInput-root': {
                     backgroundColor: 'transparent',
@@ -782,12 +864,18 @@ const Teachers = () => {
                   </MenuItem>
                 ))}
               </Select>
+              {formErrors.subjects && <FormHelperText>{formErrors.subjects}</FormHelperText>}
             </FormControl>
             <TextField
               fullWidth
               label="Qualification"
               value={form.qualification}
-              onChange={e => setForm({ ...form, qualification: e.target.value })}
+              onChange={e => {
+                setForm({ ...form, qualification: e.target.value });
+                if (formErrors.qualification) setFormErrors(prev => ({ ...prev, qualification: '' }));
+              }}
+              error={!!formErrors.qualification}
+              helperText={formErrors.qualification || ''}
                 required
               sx={{
                 '& .MuiOutlinedInput-root': {

@@ -71,6 +71,7 @@ const Teachers = () => {
     description: '',
     profileImage: null,
   });
+  const [formErrors, setFormErrors] = useState({});
   const [imagePreview, setImagePreview] = useState(null);
   const [deleteId, setDeleteId] = useState(null);
   const [deleteReason, setDeleteReason] = useState('');
@@ -257,10 +258,46 @@ const Teachers = () => {
       profileImage: null,
     });
     setImagePreview(null);
+    setFormErrors({});
     setActiveStep(0);
   };
 
+  const validateTeacherForm = () => {
+    const errs = {};
+    if (!String(form.name || '').trim() || String(form.name || '').trim().length < 2) {
+      errs.name = 'Name is required (at least 2 characters)';
+    }
+    if (!String(form.email || '').trim() || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(String(form.email || '').trim())) {
+      errs.email = 'Please enter a valid email address';
+    }
+    if (String(form.phone || '').replace(/\D/g, '').length < 9) {
+      errs.phone = 'Please enter a valid phone number';
+    }
+    if (!String(form.address || '').trim()) {
+      errs.address = 'Address is required';
+    }
+    if (!String(form.subjects || '').trim()) {
+      errs.subjects = 'Please select a subject';
+    }
+    if (!String(form.qualification || '').trim()) {
+      errs.qualification = 'Qualification is required';
+    }
+    setFormErrors(errs);
+    if (Object.keys(errs).length > 0) {
+      setSnackbar({
+        open: true,
+        message: 'Please fill in all required fields before proceeding to the next step',
+        severity: 'error',
+      });
+      return false;
+    }
+    return true;
+  };
+
   const handleNext = () => {
+    if (activeStep === 0 && !validateTeacherForm()) {
+      return;
+    }
     setActiveStep((prevActiveStep) => prevActiveStep + 1);
   };
 
@@ -304,7 +341,12 @@ const Teachers = () => {
                 fullWidth
                 label="Name"
                 value={form.name}
-                onChange={e => setForm({ ...form, name: e.target.value })}
+                onChange={e => {
+                  setForm({ ...form, name: e.target.value });
+                  if (formErrors.name) setFormErrors(prev => ({ ...prev, name: '' }));
+                }}
+                error={!!formErrors.name}
+                helperText={formErrors.name || ''}
                 required
               sx={{
                 '& .MuiOutlinedInput-root': {
@@ -331,7 +373,12 @@ const Teachers = () => {
                 fullWidth
                 label="Email"
                 value={form.email}
-                onChange={e => setForm({ ...form, email: e.target.value })}
+                onChange={e => {
+                  setForm({ ...form, email: e.target.value });
+                  if (formErrors.email) setFormErrors(prev => ({ ...prev, email: '' }));
+                }}
+                error={!!formErrors.email}
+                helperText={formErrors.email || ''}
                 required
               sx={{
                 '& .MuiOutlinedInput-root': {
@@ -358,7 +405,12 @@ const Teachers = () => {
                 fullWidth
                 label="Phone"
                 value={form.phone}
-                onChange={e => setForm({ ...form, phone: e.target.value })}
+                onChange={e => {
+                  setForm({ ...form, phone: e.target.value });
+                  if (formErrors.phone) setFormErrors(prev => ({ ...prev, phone: '' }));
+                }}
+                error={!!formErrors.phone}
+                helperText={formErrors.phone || ''}
                 required
               sx={{
                 '& .MuiOutlinedInput-root': {
@@ -385,7 +437,12 @@ const Teachers = () => {
                 fullWidth
                 label="Address"
                 value={form.address}
-                onChange={e => setForm({ ...form, address: e.target.value })}
+                onChange={e => {
+                  setForm({ ...form, address: e.target.value });
+                  if (formErrors.address) setFormErrors(prev => ({ ...prev, address: '' }));
+                }}
+                error={!!formErrors.address}
+                helperText={formErrors.address || ''}
                 required
               sx={{
                 '& .MuiOutlinedInput-root': {
@@ -408,12 +465,15 @@ const Teachers = () => {
                 },
               }}
             />
-            <FormControl fullWidth>
+            <FormControl fullWidth required error={!!formErrors.subjects}>
               <InputLabel sx={{ color: darkMode ? '#b0b0b0' : '#546e7a' }}>Subject</InputLabel>
               <Select
                 value={form.subjects}
-                onChange={e => setForm({ ...form, subjects: e.target.value })}
-                label="Subject"
+                onChange={e => {
+                  setForm({ ...form, subjects: e.target.value });
+                  if (formErrors.subjects) setFormErrors(prev => ({ ...prev, subjects: '' }));
+                }}
+                label="Subject *"
                 sx={{
                   '& .MuiOutlinedInput-root': {
                     backgroundColor: 'transparent',
@@ -441,12 +501,18 @@ const Teachers = () => {
                 <MenuItem value="Accounting">Accounting</MenuItem>
                 <MenuItem value="Economics">Economics</MenuItem>
               </Select>
+              {formErrors.subjects && <FormHelperText>{formErrors.subjects}</FormHelperText>}
             </FormControl>
             <TextField
               fullWidth
               label="Qualification"
               value={form.qualification}
-              onChange={e => setForm({ ...form, qualification: e.target.value })}
+              onChange={e => {
+                setForm({ ...form, qualification: e.target.value });
+                if (formErrors.qualification) setFormErrors(prev => ({ ...prev, qualification: '' }));
+              }}
+              error={!!formErrors.qualification}
+              helperText={formErrors.qualification || ''}
                 required
               sx={{
                 '& .MuiOutlinedInput-root': {
