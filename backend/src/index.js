@@ -285,6 +285,10 @@ const startServer = async () => {
       await db.sequelize.query('ALTER TABLE material_purchases ADD COLUMN IF NOT EXISTS approved_at TIMESTAMP WITH TIME ZONE;');
       await db.sequelize.query('ALTER TABLE material_purchases ADD COLUMN IF NOT EXISTS rejection_reason TEXT;');
       await db.sequelize.query('ALTER TABLE classes ADD COLUMN IF NOT EXISTS cover_image VARCHAR(500);');
+      await db.sequelize.query('ALTER TABLE classes ADD COLUMN IF NOT EXISTS teacher_admin_id VARCHAR(255);');
+      await db.sequelize.query('ALTER TABLE classes ADD COLUMN IF NOT EXISTS teacher_admin_name VARCHAR(255);');
+      await db.sequelize.query('ALTER TABLE notifications ADD COLUMN IF NOT EXISTS data JSONB;');
+      await db.sequelize.query("ALTER TABLE notifications ADD COLUMN IF NOT EXISTS priority VARCHAR(20) DEFAULT 'medium';");
       await db.sequelize.query('ALTER TABLE classes ADD COLUMN IF NOT EXISTS allow_student_screenshots BOOLEAN NOT NULL DEFAULT FALSE;');
       await db.sequelize.query('ALTER TABLE classes ADD COLUMN IF NOT EXISTS allow_student_recording BOOLEAN NOT NULL DEFAULT FALSE;');
       await db.sequelize.query('ALTER TABLE classes ADD COLUMN IF NOT EXISTS allow_physical_live_classes BOOLEAN NOT NULL DEFAULT FALSE;');
