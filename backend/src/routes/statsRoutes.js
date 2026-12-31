@@ -3,6 +3,50 @@ const router = express.Router();
 const { authenticateToken } = require('../middleware/auth');
 const { User, StudentDetail, TeacherDetail, SubAdminDetail, TeacherAdminDetail, sequelize } = require('../models');
 
+// Public live aggregate statistics for the Landing Page (no PII exposed)
+router.get('/public', async (req, res) => {
+    try {
+        const [rows] = await sequelize.query(`
+            SELECT
+                (SELECT COUNT(DISTINCT u.id)::int
+                 FROM users u
+                 INNER JOIN student_details sd ON sd.user_id = u.id
+                 WHERE u.role = 'student' AND COALESCE(u.status, 'active') = 'active') AS active_students,
+                (SELECT COUNT(DISTINCT u.id)::int
+                 FROM users u
+                 INNER JOIN teacher_details td ON td.user_id = u.id
+                 WHERE u.role = 'teacher' AND COALESCE(u.status, 'active') = 'active') AS expert_teachers,
+                (SELECT COUNT(*)::int
+                 FROM classes
+                 WHERE COALESCE(status, 'active') = 'active') AS active_classes,
+                (SELECT COUNT(*)::int
+                 FROM mcq_test_results) AS total_exam_attempts,
+                (SELECT ROUND(
+                    (COUNT(*) FILTER (WHERE overall_score >= 50)::numeric * 100.0) / NULLIF(COUNT(*), 0)
+                 )::int
+                 FROM mcq_test_results) AS exam_pass_rate
+        `);
+
+        const stats = rows?.[0] || {};
+        return res.json({
+            success: true,
+            activeStudents: Number(stats.active_students || 0),
+            expertTeachers: Number(stats.expert_teachers || 0),
+            activeClasses: Number(stats.active_classes || 0),
+            totalExamAttempts: Number(stats.total_exam_attempts || 0),
+            examPassRate: stats.exam_pass_rate !== null && stats.exam_pass_rate !== undefined
+                ? Number(stats.exam_pass_rate)
+                : null,
+        });
+    } catch (error) {
+        console.error('Error getting public landing stats:', error);
+        return res.status(500).json({
+            success: false,
+            message: 'Error getting public statistics',
+        });
+    }
+});
+
 // Get total students count (only valid students with student_details, matching Students page)
 router.get('/students/total', authenticateToken, async (req, res) => {
     try {

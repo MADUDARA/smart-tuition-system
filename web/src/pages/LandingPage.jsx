@@ -1,4 +1,5 @@
-import React, { useState, useEffect, useMemo } from 'react';
+import React, { useState, useEffect, useMemo, useCallback } from 'react';
+import useRealtimeSync from '../hooks/useRealtimeSync';
 import {
     AppBar,
     Toolbar,
@@ -216,6 +217,14 @@ const LandingPage = () => {
     const [mobileOpen, setMobileOpen] = useState(false);
     const [teachers, setTeachers] = useState([]);
     const [classes, setClasses] = useState([]);
+    const [publicStats, setPublicStats] = useState({
+        loaded: false,
+        activeStudents: null,
+        expertTeachers: null,
+        activeClasses: null,
+        totalExamAttempts: 0,
+        examPassRate: null,
+    });
     const [teachersLoading, setTeachersLoading] = useState(true);
     const [classesLoading, setClassesLoading] = useState(true);
     const [isScrolled, setIsScrolled] = useState(false);
@@ -368,10 +377,36 @@ const LandingPage = () => {
         return () => window.removeEventListener('scroll', onScroll);
     }, []);
 
+    const fetchPublicStats = useCallback(async () => {
+        try {
+            const response = await fetch('http://localhost:5000/api/stats/public');
+            if (!response.ok) return;
+            const data = await response.json();
+            if (data?.success) {
+                setPublicStats({
+                    loaded: true,
+                    activeStudents: Number(data.activeStudents ?? 0),
+                    expertTeachers: Number(data.expertTeachers ?? 0),
+                    activeClasses: Number(data.activeClasses ?? 0),
+                    totalExamAttempts: Number(data.totalExamAttempts ?? 0),
+                    examPassRate:
+                        data.examPassRate !== null && data.examPassRate !== undefined
+                            ? Number(data.examPassRate)
+                            : null,
+                });
+            }
+        } catch (error) {
+            console.warn('Could not load public landing stats:', error.message);
+        }
+    }, []);
+
     useEffect(() => {
         fetchTeachers();
         fetchClasses();
-    }, []);
+        fetchPublicStats();
+    }, [fetchPublicStats]);
+
+    useRealtimeSync(['students', 'teachers', 'classes', 'results', 'stats'], fetchPublicStats);
 
     const fetchTeachers = async () => {
         try {
@@ -1056,12 +1091,40 @@ const LandingPage = () => {
                                 </Button>
                             </Stack>
 
-                            {/* High-Contrast Stats Row */}
+                            {/* High-Contrast Live Stats Row */}
                             <Grid container spacing={2} sx={{ maxWidth: 560 }}>
                                 {[
-                                    { value: '10,000+', label: 'Active Students', color: '#FDE68A' },
-                                    { value: `${Math.max(teachers.length, 50)}+`, label: 'Expert Teachers', color: '#5EEAD4' },
-                                    { value: '98%', label: 'Exam Pass Rate', color: '#BFDBFE' },
+                                    {
+                                        value: publicStats.loaded
+                                            ? publicStats.activeStudents.toLocaleString()
+                                            : '—',
+                                        label: 'Active Students',
+                                        color: '#FDE68A',
+                                    },
+                                    {
+                                        value: publicStats.loaded
+                                            ? publicStats.expertTeachers.toLocaleString()
+                                            : teachersLoading
+                                                ? '—'
+                                                : teachers.length.toLocaleString(),
+                                        label: 'Expert Teachers',
+                                        color: '#5EEAD4',
+                                    },
+                                    publicStats.loaded && publicStats.totalExamAttempts > 0 && publicStats.examPassRate !== null
+                                        ? {
+                                              value: `${publicStats.examPassRate}%`,
+                                              label: 'Exam Pass Rate',
+                                              color: '#BFDBFE',
+                                          }
+                                        : {
+                                              value: publicStats.loaded
+                                                  ? publicStats.activeClasses.toLocaleString()
+                                                  : classesLoading
+                                                      ? '—'
+                                                      : classes.length.toLocaleString(),
+                                              label: 'Active Classes',
+                                              color: '#BFDBFE',
+                                          },
                                 ].map((stat) => (
                                     <Grid item xs={4} key={stat.label}>
                                         <Box
