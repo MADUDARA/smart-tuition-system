@@ -102,6 +102,24 @@ const TeacherAdminAssignmentDialog = ({ open, onClose, onAssignmentComplete }) =
     );
   }, [selectedTeacher, currentAssignments]);
 
+  // Group current assignments by teacher so multiple Teacher's Admins for one teacher show together clearly
+  const groupedAssignments = useMemo(() => {
+    const byTeacher = new Map();
+    for (const a of currentAssignments) {
+      const tid = String(a.teacherId);
+      if (!byTeacher.has(tid)) {
+        byTeacher.set(tid, {
+          teacherId: a.teacherId,
+          teacherName: a.teacherName,
+          teacherEmail: a.teacherEmail,
+          admins: [],
+        });
+      }
+      byTeacher.get(tid).admins.push(a);
+    }
+    return Array.from(byTeacher.values());
+  }, [currentAssignments]);
+
   // Count how many admins each teacher currently has
   const adminCountByTeacher = useMemo(() => {
     const counts = new Map();
@@ -154,11 +172,33 @@ const TeacherAdminAssignmentDialog = ({ open, onClose, onAssignmentComplete }) =
         throw new Error(result.message || 'Failed to assign teacher admin');
       }
 
+      // Backwards-compatible fallback: if backend only handled teacherAdminId (single), assign the remaining admins too
+      const createdCount = Array.isArray(result.relationships) ? result.relationships.length : 1;
+      let totalAssigned = createdCount;
+      if (selectedTeacherAdmins.length > 1 && createdCount < selectedTeacherAdmins.length) {
+        for (const extraAdminId of selectedTeacherAdmins.slice(1)) {
+          try {
+            const extraRes = await fetch('http://localhost:5000/api/teacher-admin-assignments/assign', {
+              method: 'POST',
+              headers: {
+                'Content-Type': 'application/json',
+                Authorization: `Bearer ${token}`,
+              },
+              body: JSON.stringify({
+                teacherId: selectedTeacher,
+                teacherAdminId: extraAdminId,
+                relationshipType,
+              }),
+            });
+            if (extraRes.ok) totalAssigned += 1;
+          } catch {}
+        }
+      }
+
       setSuccess(
-        result.message ||
-          (selectedTeacherAdmins.length > 1
-            ? `${selectedTeacherAdmins.length} teacher admins assigned successfully!`
-            : 'Teacher admin assigned successfully!')
+        totalAssigned > 1
+          ? `${totalAssigned} teacher admins assigned successfully!`
+          : (result.message || 'Teacher admin assigned successfully!')
       );
 
       setSelectedTeacherAdmins([]);
@@ -515,17 +555,17 @@ const TeacherAdminAssignmentDialog = ({ open, onClose, onAssignmentComplete }) =
               </Button>
             </Box>
 
-            {/* Current Assignments */}
+            {/* Current Assignments (grouped by teacher so multiple admins per teacher are immediately visible) */}
             <Box>
               <Typography
                 variant="h6"
                 sx={{ mb: 1.5, display: 'flex', alignItems: 'center', gap: 1, fontWeight: 700, color: darkMode ? '#F8FAFC' : '#0F172A' }}
               >
                 <CheckCircleIcon sx={{ color: '#22C55E' }} />
-                Current Assignments ({currentAssignments.length})
+                Current Assignments ({currentAssignments.length} across {groupedAssignments.length} teachers)
               </Typography>
 
-              {currentAssignments.length === 0 ? (
+              {groupedAssignments.length === 0 ? (
                 <Typography variant="body2" sx={{ color: darkMode ? '#94A3B8' : '#64748B', textAlign: 'center', py: 4 }}>
                   No teacher admin assignments found
                 </Typography>
@@ -535,13 +575,13 @@ const TeacherAdminAssignmentDialog = ({ open, onClose, onAssignmentComplete }) =
                     border: `1px solid ${darkMode ? 'rgba(148, 163, 184, 0.25)' : '#E2E8F0'}`,
                     borderRadius: 2,
                     backgroundColor: darkMode ? 'rgba(15, 23, 42, 0.4)' : '#FFFFFF',
-                    maxHeight: 320,
+                    maxHeight: 340,
                     overflow: 'auto',
                   }}
                 >
-                  {currentAssignments.map((assignment, index) => (
-                    <React.Fragment key={assignment.id}>
-                      <ListItem>
+                  {groupedAssignments.map((group, index) => (
+                    <React.Fragment key={group.teacherId}>
+                      <ListItem alignItems="flex-start" sx={{ py: 1.5 }}>
                         <ListItemAvatar>
                           <Avatar sx={{ bgcolor: 'var(--org-primary, #4F46E5)', color: '#FFFFFF' }}>
                             <SchoolIcon />
@@ -550,59 +590,53 @@ const TeacherAdminAssignmentDialog = ({ open, onClose, onAssignmentComplete }) =
                         <ListItemText
                           primary={
                             <Box sx={{ display: 'flex', alignItems: 'center', gap: 1, flexWrap: 'wrap' }}>
-                              <Typography variant="body1" sx={{ fontWeight: 600, color: darkMode ? '#F8FAFC' : '#0F172A' }}>
-                                {assignment.teacherName}
+                              <Typography variant="body1" sx={{ fontWeight: 700, color: darkMode ? '#F8FAFC' : '#0F172A' }}>
+                                {group.teacherName}
                               </Typography>
                               <Chip
-                                label="→"
                                 size="small"
+                                label={`${group.admins.length} Teacher Admin${group.admins.length > 1 ? 's' : ''}`}
                                 sx={{
-                                  bgcolor: darkMode ? 'rgba(148, 163, 184, 0.16)' : '#F1F5F9',
-                                  color: darkMode ? '#E2E8F0' : '#334155',
                                   height: 22,
+                                  fontWeight: 700,
+                                  fontSize: '0.72rem',
+                                  bgcolor: darkMode ? 'rgba(99, 102, 241, 0.24)' : '#EEF2FF',
+                                  color: darkMode ? '#C7D2FE' : '#4338CA',
                                 }}
                               />
-                              <Typography variant="body1" sx={{ fontWeight: 600, color: darkMode ? '#F8FAFC' : '#0F172A' }}>
-                                {assignment.teacherAdminName}
-                              </Typography>
                             </Box>
                           }
                           secondary={
-                            <Box sx={{ display: 'flex', flexDirection: 'column', gap: 0.5, mt: 0.5 }}>
+                            <Box sx={{ display: 'flex', flexDirection: 'column', gap: 1, mt: 0.5 }}>
                               <Typography variant="caption" sx={{ color: darkMode ? '#94A3B8' : '#64748B' }}>
-                                {assignment.teacherEmail} → {assignment.teacherAdminEmail}
+                                {group.teacherEmail}
                               </Typography>
-                              <Box sx={{ display: 'flex', gap: 1, alignItems: 'center' }}>
-                                <Chip
-                                  label={assignment.relationshipType}
-                                  size="small"
-                                  color="primary"
-                                  variant="outlined"
-                                  sx={{
-                                    height: 22,
-                                    color: darkMode ? '#A5B4FC' : undefined,
-                                    borderColor: darkMode ? 'rgba(129, 140, 248, 0.55)' : undefined,
-                                  }}
-                                />
-                                <Typography variant="caption" sx={{ color: darkMode ? '#94A3B8' : '#64748B' }}>
-                                  Assigned: {new Date(assignment.assignedAt).toLocaleDateString()}
-                                </Typography>
+                              <Box sx={{ display: 'flex', flexWrap: 'wrap', gap: 0.85 }}>
+                                {group.admins.map((assignment) => (
+                                  <Chip
+                                    key={assignment.id}
+                                    label={`${assignment.teacherAdminName} (${assignment.relationshipType})`}
+                                    onDelete={() => handleRemoveAssignment(assignment.id)}
+                                    deleteIcon={<DeleteIcon sx={{ fontSize: '16px !important' }} />}
+                                    size="small"
+                                    sx={{
+                                      fontWeight: 600,
+                                      bgcolor: darkMode ? 'rgba(13, 148, 136, 0.22)' : '#F0FDFA',
+                                      color: darkMode ? '#99F6E4' : '#0F766E',
+                                      border: `1px solid ${darkMode ? 'rgba(45, 212, 191, 0.35)' : '#99F6E4'}`,
+                                      '& .MuiChip-deleteIcon': {
+                                        color: darkMode ? '#FCA5A5' : '#DC2626',
+                                        '&:hover': { color: '#EF4444' },
+                                      },
+                                    }}
+                                  />
+                                ))}
                               </Box>
                             </Box>
                           }
                         />
-                        <ListItemSecondaryAction>
-                          <IconButton
-                            edge="end"
-                            onClick={() => handleRemoveAssignment(assignment.id)}
-                            color="error"
-                            size="small"
-                          >
-                            <DeleteIcon />
-                          </IconButton>
-                        </ListItemSecondaryAction>
                       </ListItem>
-                      {index < currentAssignments.length - 1 && (
+                      {index < groupedAssignments.length - 1 && (
                         <Divider sx={{ borderColor: darkMode ? 'rgba(148, 163, 184, 0.16)' : '#E2E8F0' }} />
                       )}
                     </React.Fragment>
