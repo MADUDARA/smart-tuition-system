@@ -982,10 +982,12 @@ const StudentRegister = () => {
                                             <Grid item xs={12} sm={6}>
                                                 <Autocomplete
                                                     freeSolo
-                                                    forcePopupIcon
+                                                    disableClearable
+                                                    forcePopupIcon={true}
+                                                    openOnFocus
                                                     options={cityOptions}
                                                     getOptionLabel={(opt) => (typeof opt === 'string' ? opt : opt.label || opt.town || '')}
-                                                    value={formData.city}
+                                                    value={formData.city || null}
                                                     inputValue={formData.city}
                                                     onChange={(_, newValue) => {
                                                         setError('');
@@ -1043,9 +1045,11 @@ const StudentRegister = () => {
                                             <Grid item xs={12}>
                                                 <Autocomplete
                                                     freeSolo
-                                                    forcePopupIcon
+                                                    disableClearable
+                                                    forcePopupIcon={true}
+                                                    openOnFocus
                                                     options={schoolOptions}
-                                                    value={formData.school_name}
+                                                    value={formData.school_name || null}
                                                     inputValue={formData.school_name}
                                                     onChange={(_, newValue) => {
                                                         setError('');
