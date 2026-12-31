@@ -15,6 +15,9 @@ export const getBackendUrl = () => {
     return String(process.env.REACT_APP_API_URL).replace(/\/+$/, '');
   }
   if (typeof window !== 'undefined' && window.location && window.location.hostname) {
+    if (window.location.hostname.endsWith('.github.io')) {
+      return 'https://smart-tuition-backend.onrender.com';
+    }
     if (window.location.protocol === 'https:') {
       return window.location.origin;
     }
