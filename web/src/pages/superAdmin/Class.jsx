@@ -853,7 +853,7 @@ const Class = () => {
             severity: 'success'
         });
         // Refresh classes to show updated classroom info
-        fetchClasses();
+        reloadClasses();
     };
 
     const handleReleaseClassroom = async (classData) => {
@@ -882,7 +882,7 @@ const Class = () => {
                 severity: 'success'
             });
             
-            fetchClasses(); // Refresh the classes list
+            reloadClasses(); // Refresh the classes list
         } catch (error) {
             console.error('Error releasing classroom:', error);
             setSnackbar({

@@ -37,6 +37,8 @@ jobs:
       - name: Build React app for GitHub Pages
         env:
           CI: "false"
+          GENERATE_SOURCEMAP: "false"
+          DISABLE_ESLINT_PLUGIN: "true"
           PUBLIC_URL: "/smart-tuition-system"
           REACT_APP_API_URL: ${{ vars.REACT_APP_API_URL }}
           REACT_APP_PAYHERE_MERCHANT_ID: ${{ vars.REACT_APP_PAYHERE_MERCHANT_ID }}
