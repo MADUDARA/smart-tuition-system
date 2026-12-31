@@ -477,10 +477,9 @@ const App = () => {
                                 <Route path="settings" element={<Settings />} />
                             </Route>
 
-                            {/* Redirect old routes to new structure */}
-                            <Route path="/super-admin/dashboard" element={<Navigate to="/super-admin/dashboard" replace />} />
+                            {/* Redirect old or unknown routes safely instead of rendering a blank page */}
                             <Route path="/superadmin/*" element={<Navigate to="/super-admin/dashboard" replace />} />
-                            <Route path="/subadmin/dashboard" element={<Navigate to="/subadmin/dashboard" replace />} />
+                            <Route path="*" element={<Navigate to="/" replace />} />
                         </Routes>
                     </Router>
                 </NotificationProvider>
