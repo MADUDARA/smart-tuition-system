@@ -131,6 +131,20 @@ body.dark-mode input[type="week"]::-webkit-calendar-picker-indicator {
   cursor: pointer;
 }
 
+/* Keep MUI Select & Autocomplete dropdown arrows clearly visible across all pages and dialogs in Dark Mode */
+body.dark-mode .MuiSelect-icon,
+body.dark-mode .MuiNativeSelect-icon,
+body.dark-mode .MuiAutocomplete-popupIndicator,
+body.dark-mode .MuiAutocomplete-clearIndicator {
+  color: rgba(226, 232, 240, 0.88) !important;
+}
+
+body.dark-mode .MuiSelect-icon.Mui-disabled,
+body.dark-mode .MuiNativeSelect-icon.Mui-disabled,
+body.dark-mode .MuiAutocomplete-popupIndicator.Mui-disabled {
+  color: rgba(148, 163, 184, 0.42) !important;
+}
+
 /* Organization Theme CSS Custom Properties (fallbacks before JS hydration) */
 :root {
   --org-navbar-bg: #FFFFFF;
