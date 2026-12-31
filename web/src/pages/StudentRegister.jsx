@@ -333,10 +333,15 @@ const StudentRegister = () => {
             '& fieldset': { borderColor: colors.border },
             '&:hover fieldset': { borderColor: colors.brand },
             '&.Mui-focused fieldset': { borderColor: colors.brand, borderWidth: '2px' },
+            '& input[type="date"]::-webkit-calendar-picker-indicator': {
+                filter: darkMode ? 'invert(1)' : 'none',
+                cursor: 'pointer',
+            },
         },
         '& .MuiInputLabel-root': { color: colors.textMuted },
         '& .MuiInputLabel-root.Mui-focused': { color: colors.brand },
         '& .MuiSelect-icon': { color: colors.textMuted },
+        '& .MuiFormHelperText-root': { color: colors.textMuted },
     };
 
     const handleChange = (e) => {
@@ -806,7 +811,12 @@ const StudentRegister = () => {
                                                         ),
                                                         endAdornment: (
                                                             <InputAdornment position="end">
-                                                                <IconButton onClick={() => setShowPassword((p) => !p)} edge="end" size="small">
+                                                                <IconButton
+                                                                    onClick={() => setShowPassword((p) => !p)}
+                                                                    edge="end"
+                                                                    size="small"
+                                                                    sx={{ color: colors.textMuted, '&:hover': { color: colors.textPrimary } }}
+                                                                >
                                                                     {showPassword ? <VisibilityOff fontSize="small" /> : <Visibility fontSize="small" />}
                                                                 </IconButton>
                                                             </InputAdornment>
@@ -834,7 +844,12 @@ const StudentRegister = () => {
                                                         ),
                                                         endAdornment: (
                                                             <InputAdornment position="end">
-                                                                <IconButton onClick={() => setShowConfirmPassword((p) => !p)} edge="end" size="small">
+                                                                <IconButton
+                                                                    onClick={() => setShowConfirmPassword((p) => !p)}
+                                                                    edge="end"
+                                                                    size="small"
+                                                                    sx={{ color: colors.textMuted, '&:hover': { color: colors.textPrimary } }}
+                                                                >
                                                                     {showConfirmPassword ? <VisibilityOff fontSize="small" /> : <Visibility fontSize="small" />}
                                                                 </IconButton>
                                                             </InputAdornment>
@@ -1320,8 +1335,18 @@ const StudentRegister = () => {
                                                 py: 1.1,
                                                 textTransform: 'none',
                                                 fontWeight: 700,
-                                                borderColor: colors.border,
-                                                color: colors.textPrimary,
+                                                borderColor: darkMode ? 'rgba(148, 163, 184, 0.5)' : colors.border,
+                                                color: darkMode ? '#F8FAFC' : colors.textPrimary,
+                                                backgroundColor: darkMode ? 'rgba(255, 255, 255, 0.06)' : 'transparent',
+                                                '&:hover': {
+                                                    borderColor: colors.brand,
+                                                    backgroundColor: darkMode ? 'rgba(255, 255, 255, 0.12)' : 'rgba(79, 70, 229, 0.06)',
+                                                },
+                                                '&.Mui-disabled': {
+                                                    color: darkMode ? 'rgba(203, 213, 225, 0.55)' : 'rgba(100, 116, 139, 0.6)',
+                                                    borderColor: darkMode ? 'rgba(148, 163, 184, 0.3)' : 'rgba(148, 163, 184, 0.45)',
+                                                    backgroundColor: darkMode ? 'rgba(255, 255, 255, 0.03)' : 'transparent',
+                                                },
                                             }}
                                         >
                                             Back
