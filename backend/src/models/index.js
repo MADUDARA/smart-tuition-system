@@ -1,12 +1,18 @@
 const sequelize = require('../config/database');
 const { DataTypes } = require('sequelize');
-const FinancialTransaction = require('./FinancialTransaction');
+
+// Load core parent models first so sequelize.sync() creates tables in valid FK order
+const User = require('./User');
+const Classes = require('./Classes')(sequelize, DataTypes);
 const TransactionCategory = require('./TransactionCategory');
+const FinancialTransaction = require('./FinancialTransaction');
 
 const db = {
     sequelize,
-    User: require('./User'),
-    Classes: require('./Classes')(sequelize, DataTypes),
+    User,
+    Classes,
+    TransactionCategory,
+    FinancialTransaction,
     StudentDetail: require('./StudentDetail')(sequelize, DataTypes),
     StudentEnrollment: require('./StudentEnrollment')(sequelize, DataTypes),
     SubAdminDetail: require('./SubAdminDetail')(sequelize, DataTypes),
@@ -32,8 +38,6 @@ const db = {
     TeacherActionRequest: require('./TeacherActionRequest')(sequelize, DataTypes),
     DeviceChangeRequest: require('./DeviceChangeRequest')(sequelize, DataTypes),
     StudentClassAccess: require('./StudentClassAccess')(sequelize, DataTypes),
-    FinancialTransaction,
-    TransactionCategory,
 };
 
 // Set up associations
