@@ -3,15 +3,31 @@ const { Op } = require('sequelize');
 
 const { notifySubAdminAction } = require('../services/subAdminAuditNotificationService');
 
-// Assign teacher admin to teacher
+// Assign one or multiple teacher admins to a teacher
 const assignTeacherAdminToTeacher = async (req, res) => {
   try {
-    const { teacherId, teacherAdminId, relationshipType = 'direct' } = req.body;
-    const assignedBy = req.user.id;
+    const { teacherId, teacherAdminId, teacherAdminIds, relationshipType = 'direct' } = req.body;
 
     // Validate that the user has permission (sub admin or super admin)
     if (!['subAdmin', 'superAdmin'].includes(req.user.role)) {
       return res.status(403).json({ message: 'Only sub admins and super admins can assign teacher admins' });
+    }
+
+    const adminIds = Array.from(
+      new Set(
+        (Array.isArray(teacherAdminIds) && teacherAdminIds.length > 0
+          ? teacherAdminIds
+          : teacherAdminId
+            ? [teacherAdminId]
+            : []
+        )
+          .map((id) => String(id || '').trim())
+          .filter(Boolean)
+      )
+    );
+
+    if (!teacherId || adminIds.length === 0) {
+      return res.status(400).json({ message: 'Please select a teacher and at least one teacher admin' });
     }
 
     // Check if teacher exists and is actually a teacher
@@ -24,82 +40,105 @@ const assignTeacherAdminToTeacher = async (req, res) => {
       return res.status(404).json({ message: 'Teacher not found' });
     }
 
-    // Check if teacher admin exists and is actually a teacher admin
-    const teacherAdmin = await User.findOne({
-      where: { id: teacherAdminId, role: 'teachersAdmin' },
-      include: [{ model: TeacherAdminDetail, as: 'teacherAdminDetail' }]
-    });
-
-    if (!teacherAdmin) {
-      return res.status(404).json({ message: 'Teacher admin not found' });
-    }
-
-    // Check if relationship already exists
-    const existingRelationship = await AdminTeacherRelationship.findOne({
-      where: {
-        admin_id: teacherAdminId,
-        teacher_id: teacherId,
-        status: 'active'
-      }
-    });
-
-    if (existingRelationship) {
-      return res.status(400).json({ message: 'This teacher is already assigned to this teacher admin' });
-    }
-
-    // Create the relationship
-    const relationship = await AdminTeacherRelationship.create({
-      admin_id: teacherAdminId,
-      teacher_id: teacherId,
-      relationship_type: relationshipType,
-      status: 'active',
-      assigned_at: new Date()
-    });
-
-    // Get Socket.IO instance for notifications
     const io = req.app.get('io');
+    const createdRelationships = [];
+    const skippedNames = [];
 
-    // Send notification to teacher admin
-    io.to(`user_${teacherAdmin.email}`).emit('teacher_assigned', {
-      type: 'teacher_assigned',
-      teacherId: teacherId,
-      teacherName: teacher.name,
-      teacherEmail: teacher.email,
-      assignedBy: req.user.name,
-      assignedAt: new Date(),
-      message: `Teacher ${teacher.name} has been assigned to you for management`
-    });
+    for (const adminId of adminIds) {
+      const teacherAdmin = await User.findOne({
+        where: { id: adminId, role: 'teachersAdmin' },
+        include: [{ model: TeacherAdminDetail, as: 'teacherAdminDetail' }]
+      });
 
-    // Send notification to teacher
-    io.to(`user_${teacher.email}`).emit('teacher_admin_assigned', {
-      type: 'teacher_admin_assigned',
-      teacherAdminId: teacherAdminId,
-      teacherAdminName: teacherAdmin.name,
-      teacherAdminEmail: teacherAdmin.email,
-      assignedBy: req.user.name,
-      assignedAt: new Date(),
-      message: `You have been assigned to teacher admin ${teacherAdmin.name}`
-    });
+      if (!teacherAdmin) {
+        continue;
+      }
 
-    await notifySubAdminAction(req, {
-      action: 'assigned',
-      entityType: 'Teacher Admin',
-      entityName: `${teacherAdmin.name} → ${teacher.name}`,
-      details: `Assigned Teacher Admin ${teacherAdmin.name} to Teacher ${teacher.name}`,
-      teacherIds: [teacherId],
-    });
+      // Check existing relationship (active or inactive)
+      const existingRelationship = await AdminTeacherRelationship.findOne({
+        where: {
+          admin_id: adminId,
+          teacher_id: teacherId
+        }
+      });
+
+      if (existingRelationship && existingRelationship.status === 'active') {
+        skippedNames.push(teacherAdmin.name);
+        continue;
+      }
+
+      let relationship;
+      if (existingRelationship) {
+        relationship = await existingRelationship.update({
+          status: 'active',
+          relationship_type: relationshipType,
+          assigned_at: new Date()
+        });
+      } else {
+        relationship = await AdminTeacherRelationship.create({
+          admin_id: adminId,
+          teacher_id: teacherId,
+          relationship_type: relationshipType,
+          status: 'active',
+          assigned_at: new Date()
+        });
+      }
+
+      if (io) {
+        io.to(`user_${teacherAdmin.email}`).emit('teacher_assigned', {
+          type: 'teacher_assigned',
+          teacherId,
+          teacherName: teacher.name,
+          teacherEmail: teacher.email,
+          assignedBy: req.user.name,
+          assignedAt: new Date(),
+          message: `Teacher ${teacher.name} has been assigned to you for management`
+        });
+
+        io.to(`user_${teacher.email}`).emit('teacher_admin_assigned', {
+          type: 'teacher_admin_assigned',
+          teacherAdminId: adminId,
+          teacherAdminName: teacherAdmin.name,
+          teacherAdminEmail: teacherAdmin.email,
+          assignedBy: req.user.name,
+          assignedAt: new Date(),
+          message: `You have been assigned to teacher admin ${teacherAdmin.name}`
+        });
+      }
+
+      await notifySubAdminAction(req, {
+        action: 'assigned',
+        entityType: 'Teacher Admin',
+        entityName: `${teacherAdmin.name} → ${teacher.name}`,
+        details: `Assigned Teacher Admin ${teacherAdmin.name} to Teacher ${teacher.name}`,
+        teacherIds: [teacherId],
+      });
+
+      createdRelationships.push({
+        id: relationship.id,
+        teacherId,
+        teacherName: teacher.name,
+        teacherAdminId: adminId,
+        teacherAdminName: teacherAdmin.name,
+        relationshipType,
+        assignedAt: relationship.assigned_at
+      });
+    }
+
+    if (createdRelationships.length === 0) {
+      return res.status(400).json({
+        message: skippedNames.length > 0
+          ? `This teacher is already assigned to ${skippedNames.join(', ')}`
+          : 'No valid teacher admins were selected'
+      });
+    }
 
     res.json({
-      message: 'Teacher admin assigned successfully',
-      relationship: {
-        id: relationship.id,
-        teacherId: teacherId,
-        teacherName: teacher.name,
-        teacherAdminId: teacherAdminId,
-        teacherAdminName: teacherAdmin.name,
-        relationshipType: relationshipType,
-        assignedAt: relationship.assigned_at
-      }
+      message: createdRelationships.length > 1
+        ? `${createdRelationships.length} teacher admins assigned successfully`
+        : 'Teacher admin assigned successfully',
+      relationship: createdRelationships[0],
+      relationships: createdRelationships
     });
 
   } catch (error) {
@@ -302,36 +341,48 @@ const getTeacherAdminAssignments = async (req, res) => {
   }
 };
 
-// Get available teachers (not assigned to any teacher admin)
+// Get all active teachers (teachers can maintain multiple teacher admins)
 const getAvailableTeachers = async (req, res) => {
   try {
-    const assignedTeacherIds = await AdminTeacherRelationship.findAll({
+    const activeRelationships = await AdminTeacherRelationship.findAll({
       where: { status: 'active' },
-      attributes: ['teacher_id']
+      attributes: ['teacher_id', 'admin_id']
     });
 
-    const assignedIds = assignedTeacherIds.map(rel => rel.teacher_id);
+    const adminsByTeacher = new Map();
+    for (const rel of activeRelationships) {
+      const tid = String(rel.teacher_id);
+      if (!adminsByTeacher.has(tid)) adminsByTeacher.set(tid, []);
+      adminsByTeacher.get(tid).push(String(rel.admin_id));
+    }
 
     const availableTeachers = await User.findAll({
       where: {
         role: 'teacher',
-        id: { [Op.notIn]: assignedIds }
+        status: { [Op.ne]: 'inactive' }
       },
       include: [{ model: TeacherDetail, as: 'teacherDetail' }],
-      attributes: ['id', 'name', 'email', 'phone', 'status']
+      attributes: ['id', 'name', 'email', 'phone', 'status'],
+      order: [['name', 'ASC']]
     });
 
     res.json({
-      availableTeachers: availableTeachers.map(teacher => ({
-        id: teacher.id,
-        name: teacher.name,
-        email: teacher.email,
-        phone: teacher.phone,
-        status: teacher.status,
-        subjects: teacher.teacherDetail?.subjects || '',
-        qualification: teacher.teacherDetail?.qualification || '',
-        experience: teacher.teacherDetail?.experience || ''
-      }))
+      availableTeachers: availableTeachers.map(teacher => {
+        const assignedAdminIds = adminsByTeacher.get(String(teacher.id)) || [];
+        return {
+          id: teacher.id,
+          name: teacher.name,
+          email: teacher.email,
+          phone: teacher.phone,
+          status: teacher.status,
+          subjects: teacher.teacherDetail?.subjects || '',
+          qualification: teacher.teacherDetail?.qualification || '',
+          experience: teacher.teacherDetail?.experience || '',
+          profile_picture: teacher.teacherDetail?.profile_picture || null,
+          assignedAdminIds,
+          assignedAdminCount: assignedAdminIds.length
+        };
+      })
     });
 
   } catch (error) {
