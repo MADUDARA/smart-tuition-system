@@ -25,6 +25,7 @@ import {
     Stepper,
     Step,
     StepLabel,
+    Autocomplete,
 } from '@mui/material';
 import {
     Person as PersonIcon,
@@ -51,6 +52,12 @@ import {
 } from '@mui/icons-material';
 import { useTheme as useThemeContext } from '../context/ThemeContext';
 import { useOrganization } from '../context/OrganizationContext';
+import { getTownsByDistrict } from '../data/sriLankaLocations';
+import {
+    SRI_LANKA_SCHOOLS_BY_DISTRICT,
+    ALL_SRI_LANKA_SCHOOLS,
+    resolveSriLankaDistrict,
+} from '../data/sriLankaSchools';
 
 const API_BASE_URL = 'http://localhost:5000';
 
@@ -206,6 +213,33 @@ const StudentRegister = () => {
             return true;
         });
     }, [classes, formData.subjects, formData.teacher_name]);
+
+    const cityOptions = useMemo(
+        () => getTownsByDistrict(formData.district),
+        [formData.district]
+    );
+
+    const schoolOptions = useMemo(() => {
+        const matchedDistrict = resolveSriLankaDistrict(formData.district);
+        if (matchedDistrict && SRI_LANKA_SCHOOLS_BY_DISTRICT[matchedDistrict]) {
+            return SRI_LANKA_SCHOOLS_BY_DISTRICT[matchedDistrict];
+        }
+        return ALL_SRI_LANKA_SCHOOLS.map((s) => s.name);
+    }, [formData.district]);
+
+    const autocompletePaperProps = {
+        sx: {
+            backgroundColor: darkMode ? '#1E293B' : '#FFFFFF',
+            color: darkMode ? '#F8FAFC' : '#0F172A',
+            border: `1px solid ${darkMode ? 'rgba(148, 163, 184, 0.25)' : '#E2E8F0'}`,
+            '& .MuiAutocomplete-option': {
+                color: darkMode ? '#F8FAFC' : '#0F172A',
+                '&:hover, &.Mui-focused': {
+                    backgroundColor: darkMode ? 'rgba(129, 140, 248, 0.18)' : '#EEF2FF',
+                },
+            },
+        },
+    };
 
     const selectedClassObj = useMemo(
         () => classes.find((c) => String(c.class_id) === String(formData.class_id)) || null,
@@ -945,16 +979,44 @@ const StudentRegister = () => {
                                                 />
                                             </Grid>
                                             <Grid item xs={12} sm={6}>
-                                                <TextField
-                                                    fullWidth
-                                                    required
-                                                    label="City"
-                                                    name="city"
+                                                <Autocomplete
+                                                    freeSolo
+                                                    options={cityOptions}
+                                                    getOptionLabel={(opt) => (typeof opt === 'string' ? opt : opt.label || opt.town || '')}
                                                     value={formData.city}
-                                                    onChange={handleChange}
-                                                    error={!!fieldErrors.city}
-                                                    helperText={fieldErrors.city}
-                                                    sx={inputSx}
+                                                    inputValue={formData.city}
+                                                    onChange={(_, newValue) => {
+                                                        setError('');
+                                                        setFieldErrors((prev) => ({ ...prev, city: '', ...(newValue && typeof newValue === 'object' && newValue.district ? { district: '' } : {}) }));
+                                                        if (newValue && typeof newValue === 'object') {
+                                                            setFormData((prev) => ({
+                                                                ...prev,
+                                                                city: newValue.town || newValue.label || '',
+                                                                district: newValue.district || prev.district,
+                                                            }));
+                                                        } else {
+                                                            setFormData((prev) => ({ ...prev, city: String(newValue || '') }));
+                                                        }
+                                                    }}
+                                                    onInputChange={(_, newInputValue, reason) => {
+                                                        if (reason === 'input' || reason === 'clear') {
+                                                            setFieldErrors((prev) => ({ ...prev, city: '' }));
+                                                            setFormData((prev) => ({ ...prev, city: newInputValue || '' }));
+                                                        }
+                                                    }}
+                                                    slotProps={{ paper: autocompletePaperProps }}
+                                                    renderInput={(params) => (
+                                                        <TextField
+                                                            {...params}
+                                                            fullWidth
+                                                            required
+                                                            label="City / Town"
+                                                            placeholder="Search or type city..."
+                                                            error={!!fieldErrors.city}
+                                                            helperText={fieldErrors.city || (formData.district ? `Showing towns in ${formData.district}` : 'Pick a city to auto-fill district')}
+                                                            sx={inputSx}
+                                                        />
+                                                    )}
                                                 />
                                             </Grid>
                                             <Grid item xs={12} sm={6}>
@@ -977,23 +1039,46 @@ const StudentRegister = () => {
                                     {activeStep === 1 && (
                                         <Grid container spacing={2}>
                                             <Grid item xs={12}>
-                                                <TextField
-                                                    fullWidth
-                                                    required
-                                                    label="School Name"
-                                                    name="school_name"
+                                                <Autocomplete
+                                                    freeSolo
+                                                    options={schoolOptions}
                                                     value={formData.school_name}
-                                                    onChange={handleChange}
-                                                    error={!!fieldErrors.school_name}
-                                                    helperText={fieldErrors.school_name}
-                                                    sx={inputSx}
-                                                    InputProps={{
-                                                        startAdornment: (
-                                                            <InputAdornment position="start">
-                                                                <SchoolIcon sx={{ color: colors.textMuted, fontSize: 19 }} />
-                                                            </InputAdornment>
-                                                        ),
+                                                    inputValue={formData.school_name}
+                                                    onChange={(_, newValue) => {
+                                                        setError('');
+                                                        setFieldErrors((prev) => ({ ...prev, school_name: '' }));
+                                                        setFormData((prev) => ({ ...prev, school_name: String(newValue || '') }));
                                                     }}
+                                                    onInputChange={(_, newInputValue, reason) => {
+                                                        if (reason === 'input' || reason === 'clear') {
+                                                            setFieldErrors((prev) => ({ ...prev, school_name: '' }));
+                                                            setFormData((prev) => ({ ...prev, school_name: newInputValue || '' }));
+                                                        }
+                                                    }}
+                                                    slotProps={{ paper: autocompletePaperProps }}
+                                                    renderInput={(params) => (
+                                                        <TextField
+                                                            {...params}
+                                                            fullWidth
+                                                            required
+                                                            label="School Name"
+                                                            placeholder="Search Sri Lankan school or type custom name..."
+                                                            error={!!fieldErrors.school_name}
+                                                            helperText={fieldErrors.school_name}
+                                                            sx={inputSx}
+                                                            InputProps={{
+                                                                ...params.InputProps,
+                                                                startAdornment: (
+                                                                    <>
+                                                                        <InputAdornment position="start">
+                                                                            <SchoolIcon sx={{ color: colors.textMuted, fontSize: 19 }} />
+                                                                        </InputAdornment>
+                                                                        {params.InputProps.startAdornment}
+                                                                    </>
+                                                                ),
+                                                            }}
+                                                        />
+                                                    )}
                                                 />
                                             </Grid>
                                             <Grid item xs={12} sm={6}>
