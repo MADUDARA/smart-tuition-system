@@ -188,6 +188,17 @@ const getOrCreateSettings = async () => {
     return record;
 };
 
+const broadcastOrganizationSettings = (req, serialized) => {
+    try {
+        const io = req.app?.get?.('io');
+        if (io && serialized) {
+            io.emit('organization:settings-updated', serialized);
+        }
+    } catch (err) {
+        console.warn('Could not broadcast organization settings update:', err.message);
+    }
+};
+
 // Public GET so LandingPage, Login, Navbar, and all portals can load branding immediately
 router.get('/', async (req, res) => {
     try {
@@ -230,10 +241,13 @@ router.put('/', authenticateToken, authorizeRoles(['superAdmin', 'subAdmin']), a
                 entityName: 'Subjects, Class Types, A/L Years, Shy Attempts, or Classrooms',
             });
 
+            const serialized = serializeSettings(record);
+            broadcastOrganizationSettings(req, serialized);
+
             return res.json({
                 success: true,
                 message: 'Academic and classroom settings saved successfully',
-                settings: serializeSettings(record),
+                settings: serialized,
             });
         }
 
@@ -289,10 +303,13 @@ router.put('/', authenticateToken, authorizeRoles(['superAdmin', 'subAdmin']), a
             ),
         });
 
+        const serialized = serializeSettings(record);
+        broadcastOrganizationSettings(req, serialized);
+
         return res.json({
             success: true,
             message: 'Organization settings saved successfully',
-            settings: serializeSettings(record),
+            settings: serialized,
         });
     } catch (error) {
         console.error('Error saving organization settings:', error);
@@ -324,10 +341,13 @@ router.post('/logo', authenticateToken, authorizeRoles(['superAdmin']), (req, re
             const record = await getOrCreateSettings();
             await record.update({ organization_logo: fullUrl });
 
+            const serialized = serializeSettings(record);
+            broadcastOrganizationSettings(req, serialized);
+
             return res.json({
                 success: true,
                 logoUrl: fullUrl,
-                settings: serializeSettings(record),
+                settings: serialized,
             });
         } catch (saveErr) {
             console.error('Error saving organization logo:', saveErr);
@@ -344,10 +364,13 @@ router.post('/reset', authenticateToken, authorizeRoles(['superAdmin']), async (
     try {
         const record = await getOrCreateSettings();
         await record.update({ ...OrganizationSetting.DEFAULTS });
+        const serialized = serializeSettings(record);
+        broadcastOrganizationSettings(req, serialized);
+
         return res.json({
             success: true,
             message: 'Organization settings reset to defaults',
-            settings: serializeSettings(record),
+            settings: serialized,
         });
     } catch (error) {
         console.error('Error resetting organization settings:', error);

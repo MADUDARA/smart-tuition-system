@@ -1,5 +1,7 @@
 import React, { createContext, useContext, useState, useEffect, useCallback, useMemo } from 'react';
 import { DEFAULT_THEME_CONFIG, mergeThemeConfig } from '../utils/themeUtils';
+import { getRealtimeSocket } from '../utils/realtimeSocket';
+import useRealtimeSync from '../hooks/useRealtimeSync';
 
 const API_URL = 'http://localhost:5000/api/organization-settings';
 const STORAGE_KEY = 'organizationSettings';
@@ -130,8 +132,8 @@ export const OrganizationProvider = ({ children }) => {
     useEffect(() => {
         if (typeof document === 'undefined') return;
 
-        const primaryColor = activeThemeConfig?.primary || '#0284C7';
-        const secondaryColor = activeThemeConfig?.secondary || '#4F46E5';
+        const primaryColor = activeThemeConfig?.light?.primaryColor || activeThemeConfig?.primary || '#0284C7';
+        const secondaryColor = activeThemeConfig?.light?.secondaryColor || activeThemeConfig?.secondary || '#4F46E5';
 
         let iconHref = '';
         let iconType = 'image/svg+xml';
@@ -161,12 +163,18 @@ export const OrganizationProvider = ({ children }) => {
         if (themeMeta) {
             themeMeta.setAttribute('content', primaryColor);
         }
-    }, [settings.organizationLogo, activeThemeConfig?.primary, activeThemeConfig?.secondary]);
+    }, [
+        settings.organizationLogo,
+        activeThemeConfig?.light?.primaryColor,
+        activeThemeConfig?.light?.secondaryColor,
+        activeThemeConfig?.primary,
+        activeThemeConfig?.secondary,
+    ]);
 
-    const refreshOrganizationSettings = useCallback(async () => {
+    const refreshOrganizationSettings = useCallback(async ({ silent = false } = {}) => {
         try {
-            setLoading(true);
-            const response = await fetch(API_URL);
+            if (!silent) setLoading(true);
+            const response = await fetch(API_URL, { cache: 'no-store' });
             if (!response.ok) return;
             const data = await response.json();
             if (data?.settings) {
@@ -175,13 +183,58 @@ export const OrganizationProvider = ({ children }) => {
         } catch (error) {
             console.warn('Could not load organization settings from API, using cached defaults:', error.message);
         } finally {
-            setLoading(false);
+            if (!silent) setLoading(false);
         }
     }, [persistCache]);
+
+    const silentRefreshOrganizationSettings = useCallback(() => {
+        return refreshOrganizationSettings({ silent: true });
+    }, [refreshOrganizationSettings]);
 
     useEffect(() => {
         refreshOrganizationSettings();
     }, [refreshOrganizationSettings]);
+
+    // Real-time Socket.IO listener: instantly apply theme/logo/branding updates on all connected users without page reload
+    useEffect(() => {
+        const socket = getRealtimeSocket();
+        const handleSettingsUpdated = (updatedSettings) => {
+            if (updatedSettings && typeof updatedSettings === 'object') {
+                persistCache(updatedSettings);
+            } else {
+                silentRefreshOrganizationSettings();
+            }
+        };
+
+        socket.on('organization:settings-updated', handleSettingsUpdated);
+        return () => {
+            socket.off('organization:settings-updated', handleSettingsUpdated);
+        };
+    }, [persistCache, silentRefreshOrganizationSettings]);
+
+    // Resilient sync fallback on data:updated, socket reconnect, and tab focus
+    useRealtimeSync('organization_settings', silentRefreshOrganizationSettings, {
+        debounceMs: 150,
+        refetchOnReconnect: true,
+        refetchOnFocus: true,
+    });
+
+    // Cross-tab instant sync within the same browser via localStorage events
+    useEffect(() => {
+        if (typeof window === 'undefined') return undefined;
+        const handleStorageChange = (event) => {
+            if (event.key === STORAGE_KEY && event.newValue) {
+                try {
+                    const parsed = JSON.parse(event.newValue);
+                    setSettings(mergeWithDefaults(parsed));
+                } catch {
+                    // Ignore malformed storage payload
+                }
+            }
+        };
+        window.addEventListener('storage', handleStorageChange);
+        return () => window.removeEventListener('storage', handleStorageChange);
+    }, []);
 
     const updateOrganizationSettings = useCallback(
         async (payload) => {
@@ -249,7 +302,7 @@ export const OrganizationProvider = ({ children }) => {
     const resetOrganizationSettings = useCallback(async () => {
         try {
             setSaving(true);
-            const token = localStorage.getItem('token');
+            const token = sessionStorage.getItem('token') || localStorage.getItem('token');
             const response = await fetch(`${API_URL}/reset`, {
                 method: 'POST',
                 headers: {
