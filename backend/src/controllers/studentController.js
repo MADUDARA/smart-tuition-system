@@ -173,28 +173,72 @@ const registerStudent = async (req, res) => {
             throw new Error('Failed to create user: ' + error.message);
         }
 
-        // Get class name & teacher from class_id if provided
-        let className = req.body.class_name || null;
-        let resolvedTeacherName = req.body.teacher_name || null;
-        let resolvedClassId = null;
-        if (req.body.class_id) {
-            const { Classes } = require('../models');
-            const classRecord = await Classes.findOne({
-                where: { class_id: req.body.class_id },
+        // Resolve one or multiple selected classes (supports multiple subjects, teachers & classes per student)
+        const parseRequestedClassIds = (body) => {
+            const ids = [];
+            const pushUnique = (val) => {
+                const s = String(val || '').trim();
+                if (s && !ids.includes(s)) ids.push(s);
+            };
+            if (body.class_enrollments) {
+                try {
+                    const parsed = typeof body.class_enrollments === 'string'
+                        ? JSON.parse(body.class_enrollments)
+                        : body.class_enrollments;
+                    if (Array.isArray(parsed)) {
+                        parsed.forEach((item) => pushUnique(item?.class_id || item?.classId));
+                    }
+                } catch {}
+            }
+            if (body.class_ids) {
+                try {
+                    const parsed = typeof body.class_ids === 'string'
+                        ? JSON.parse(body.class_ids)
+                        : body.class_ids;
+                    if (Array.isArray(parsed)) {
+                        parsed.forEach((cid) => pushUnique(cid));
+                    }
+                } catch {}
+            }
+            if (ids.length === 0 && body.class_id) {
+                pushUnique(body.class_id);
+            }
+            return ids;
+        };
+
+        const requestedClassIds = parseRequestedClassIds(req.body);
+        const { Classes, StudentEnrollment } = require('../models');
+        let matchedClasses = [];
+        if (requestedClassIds.length > 0) {
+            const foundClasses = await Classes.findAll({
+                where: { class_id: { [Op.in]: requestedClassIds } },
                 transaction
             });
-            if (classRecord) {
-                resolvedClassId = classRecord.class_id;
-                className = classRecord.class_name || classRecord.class_id;
-                if (!resolvedTeacherName && classRecord.teacher_name) {
-                    resolvedTeacherName = classRecord.teacher_name;
-                }
-                console.log('Found class:', className, 'for class_id:', req.body.class_id);
-            } else {
-                className = req.body.class_id;
-                console.log('Class not found for class_id:', req.body.class_id);
-            }
+            const byId = new Map(foundClasses.map((c) => [String(c.class_id), c]));
+            matchedClasses = requestedClassIds.map((cid) => byId.get(String(cid))).filter(Boolean);
         }
+
+        const uniqueSubjects = Array.from(new Set(
+            matchedClasses.map((c) => String(c.subject || '').trim()).filter(Boolean)
+        ));
+        const uniqueTeachers = Array.from(new Set(
+            matchedClasses.map((c) => String(c.teacher_name || '').trim()).filter(Boolean)
+        ));
+        const uniqueClassNames = Array.from(new Set(
+            matchedClasses.map((c) => String(c.class_name || c.class_id || '').trim()).filter(Boolean)
+        ));
+
+        const primaryClass = matchedClasses[0] || null;
+        const resolvedClassId = primaryClass ? primaryClass.class_id : (requestedClassIds[0] || null);
+        const className = uniqueClassNames.length > 0
+            ? uniqueClassNames.join(', ')
+            : (req.body.class_name || req.body.class_id || null);
+        const resolvedTeacherName = uniqueTeachers.length > 0
+            ? uniqueTeachers.join(', ')
+            : (req.body.teacher_name || null);
+        const resolvedSubjects = uniqueSubjects.length > 0
+            ? uniqueSubjects.join(', ')
+            : (req.body.subjects || '');
 
         const uploadedImageRelPath = req.file ? `uploads/${req.file.filename}` : null;
 
@@ -213,7 +257,7 @@ const registerStudent = async (req, res) => {
             shy_attempt: req.body.shy_attempt,
             school_name: req.body.school_name,
             al_exam_year: parseInt(req.body.al_exam_year),
-            subjects: req.body.subjects,
+            subjects: resolvedSubjects,
             parent_name: req.body.parent_name,
             parent_phone: req.body.parent_phone,
             parent_email: req.body.parent_email && String(req.body.parent_email).trim()
@@ -239,13 +283,12 @@ const registerStudent = async (req, res) => {
             throw new Error('Failed to create student details: ' + error.message);
         }
 
-        // Automatically create active enrollment if a valid class was selected during registration
-        if (resolvedClassId) {
-            const { StudentEnrollment } = require('../models');
+        // Automatically create active enrollments for ALL selected classes
+        for (const cls of matchedClasses) {
             await StudentEnrollment.findOrCreate({
                 where: {
                     student_id: userId,
-                    class_id: resolvedClassId
+                    class_id: cls.class_id
                 },
                 defaults: {
                     enrollment_status: 'active',
@@ -292,9 +335,9 @@ const registerStudent = async (req, res) => {
             action: 'registered',
             entityType: 'Student',
             entityName: `${user.name} (${user.id})`,
-            details: className ? `Class: ${className}` : '',
-            classId: req.body.class_id || null,
-            teacherNames: resolvedTeacherName ? [resolvedTeacherName] : [],
+            details: className ? `Classes: ${className}` : '',
+            classId: resolvedClassId || req.body.class_id || null,
+            teacherNames: uniqueTeachers.length > 0 ? uniqueTeachers : (resolvedTeacherName ? [resolvedTeacherName] : []),
             notifyTeacherAdmins: true,
             notifyOnSuperAdmin: true,
         });
@@ -315,7 +358,14 @@ const registerStudent = async (req, res) => {
                     phone: studentDetail.phone,
                     school_name: studentDetail.school_name,
                     shy_attempt: studentDetail.shy_attempt
-                }
+                },
+                enrolled_classes: matchedClasses.map((c) => ({
+                    class_id: c.class_id,
+                    class_name: c.class_name || `${c.subject} - ${c.al_year}`,
+                    subject: c.subject,
+                    teacher_name: c.teacher_name,
+                    class_fees: parseFloat(c.class_fees) || 0,
+                }))
             }
         });
     } catch (error) {
@@ -358,7 +408,42 @@ const getStudents = async (req, res) => {
             ORDER BY sd.user_id, se.created_at DESC NULLS LAST
         `, { type: sequelize.QueryTypes.SELECT });
 
-        console.log('Raw students data:', JSON.stringify(students, null, 2));
+        // Fetch all active class enrollments for every student in one query
+        const allEnrollments = await sequelize.query(`
+            SELECT
+                se.student_id,
+                c.class_id,
+                c.class_name,
+                c.subject,
+                c.teacher_id,
+                c.teacher_name,
+                c.al_year,
+                c.class_type,
+                c.class_fees
+            FROM student_enrollments se
+            INNER JOIN classes c ON c.class_id = se.class_id
+            WHERE se.enrollment_status = 'active'
+            ORDER BY se.created_at ASC, se.id ASC
+        `, { type: sequelize.QueryTypes.SELECT });
+
+        const enrollmentsByStudent = new Map();
+        for (const row of allEnrollments) {
+            const sid = String(row.student_id);
+            if (!enrollmentsByStudent.has(sid)) enrollmentsByStudent.set(sid, []);
+            const list = enrollmentsByStudent.get(sid);
+            if (!list.some((item) => String(item.class_id) === String(row.class_id))) {
+                list.push({
+                    class_id: row.class_id,
+                    class_name: row.class_name || `${row.subject || ''} - ${row.al_year || ''}`.trim(),
+                    subject: row.subject || '',
+                    teacher_id: row.teacher_id || '',
+                    teacher_name: row.teacher_name || '',
+                    al_year: row.al_year || null,
+                    class_type: row.class_type || '',
+                    class_fees: parseFloat(row.class_fees) || 0,
+                });
+            }
+        }
 
         const normalizeUploadPath = (rawPath) => {
             if (!rawPath) return null;
@@ -368,39 +453,48 @@ const getStudents = async (req, res) => {
         };
 
         // Format the data for the frontend
-        const formattedStudents = students.map(student => ({
-            id: student.user_id,
-            name: student.user_name,
-            email: student.user_email,
-            status: student.user_status,
-            phone: student.phone || '',
-            street: student.street || '',
-            city: student.city || '',
-            district: student.district || '',
-            country: student.country || 'Sri Lanka',
-            address: [
-                student.street,
-                student.city,
-                student.district,
-                student.country
-            ].filter(Boolean).join(', '),
-            birthday: student.birthday,
-            nic: student.nic || '',
-            gender: student.gender || '',
-            shy_attempt: student.shy_attempt || '',
-            school_name: student.school_name || '',
-            al_exam_year: student.al_exam_year || '',
-            subjects: student.subjects || '',
-            teacher_name: student.resolved_teacher_name || '',
-            parentName: student.parent_name || '',
-            parentPhone: student.parent_phone || '',
-            parentEmail: student.parent_email || '',
-            class_id: student.resolved_class_id || '',
-            class_name: student.resolved_class_name || '',
-            student_type: student.student_type === 'online' ? 'online' : 'physical',
-            profile_picture: normalizeUploadPath(student.profile_picture),
-            id_card_path: normalizeUploadPath(student.id_card_path)
-        }));
+        const formattedStudents = students.map(student => {
+            const stuEnrollments = enrollmentsByStudent.get(String(student.user_id)) || [];
+            const enrolledSubjects = Array.from(new Set(stuEnrollments.map((e) => e.subject).filter(Boolean)));
+            const enrolledTeachers = Array.from(new Set(stuEnrollments.map((e) => e.teacher_name).filter(Boolean)));
+            const enrolledClassNames = Array.from(new Set(stuEnrollments.map((e) => e.class_name).filter(Boolean)));
+
+            return {
+                id: student.user_id,
+                name: student.user_name,
+                email: student.user_email,
+                status: student.user_status,
+                phone: student.phone || '',
+                street: student.street || '',
+                city: student.city || '',
+                district: student.district || '',
+                country: student.country || 'Sri Lanka',
+                address: [
+                    student.street,
+                    student.city,
+                    student.district,
+                    student.country
+                ].filter(Boolean).join(', '),
+                birthday: student.birthday,
+                nic: student.nic || '',
+                gender: student.gender || '',
+                shy_attempt: student.shy_attempt || '',
+                school_name: student.school_name || '',
+                al_exam_year: student.al_exam_year || '',
+                subjects: enrolledSubjects.length > 0 ? enrolledSubjects.join(', ') : (student.subjects || ''),
+                teacher_name: enrolledTeachers.length > 0 ? enrolledTeachers.join(', ') : (student.resolved_teacher_name || ''),
+                parentName: student.parent_name || '',
+                parentPhone: student.parent_phone || '',
+                parentEmail: student.parent_email || '',
+                class_id: stuEnrollments[0]?.class_id || student.resolved_class_id || '',
+                class_ids: stuEnrollments.map((e) => e.class_id),
+                class_name: enrolledClassNames.length > 0 ? enrolledClassNames.join(', ') : (student.resolved_class_name || ''),
+                enrolled_classes: stuEnrollments,
+                student_type: student.student_type === 'online' ? 'online' : 'physical',
+                profile_picture: normalizeUploadPath(student.profile_picture),
+                id_card_path: normalizeUploadPath(student.id_card_path)
+            };
+        });
 
         console.log(`Found ${formattedStudents.length} students after formatting`);
 
@@ -507,28 +601,71 @@ const updateStudent = async (req, res) => {
         }
         await user.update(userUpdatePayload, { transaction });
 
-        // Get class name & teacher from class_id if provided
-        let className = req.body.class_name || null;
-        let resolvedTeacherName = req.body.teacher_name || null;
-        let resolvedClassId = null;
-        if (req.body.class_id) {
-            const { Classes } = require('../models');
-            const classRecord = await Classes.findOne({
-                where: { class_id: req.body.class_id },
+        // Resolve one or multiple selected classes (supports multiple subjects, teachers & classes per student)
+        const hasEnrollmentUpdate =
+            req.body.class_enrollments !== undefined ||
+            req.body.class_ids !== undefined ||
+            (req.body.class_id !== undefined && String(req.body.class_id).trim() !== '');
+
+        const requestedUpdateClassIds = [];
+        const pushUniqueUpdateId = (val) => {
+            const s = String(val || '').trim();
+            if (s && !requestedUpdateClassIds.includes(s)) requestedUpdateClassIds.push(s);
+        };
+        if (req.body.class_enrollments) {
+            try {
+                const parsed = typeof req.body.class_enrollments === 'string'
+                    ? JSON.parse(req.body.class_enrollments)
+                    : req.body.class_enrollments;
+                if (Array.isArray(parsed)) {
+                    parsed.forEach((item) => pushUniqueUpdateId(item?.class_id || item?.classId));
+                }
+            } catch {}
+        }
+        if (req.body.class_ids) {
+            try {
+                const parsed = typeof req.body.class_ids === 'string'
+                    ? JSON.parse(req.body.class_ids)
+                    : req.body.class_ids;
+                if (Array.isArray(parsed)) {
+                    parsed.forEach((cid) => pushUniqueUpdateId(cid));
+                }
+            } catch {}
+        }
+        if (requestedUpdateClassIds.length === 0 && req.body.class_id) {
+            pushUniqueUpdateId(req.body.class_id);
+        }
+
+        const { Classes, StudentEnrollment } = require('../models');
+        let matchedUpdateClasses = [];
+        if (requestedUpdateClassIds.length > 0) {
+            const foundClasses = await Classes.findAll({
+                where: { class_id: { [Op.in]: requestedUpdateClassIds } },
                 transaction
             });
-            if (classRecord) {
-                resolvedClassId = classRecord.class_id;
-                className = classRecord.class_name || classRecord.class_id;
-                if (!resolvedTeacherName && classRecord.teacher_name) {
-                    resolvedTeacherName = classRecord.teacher_name;
-                }
-                console.log('Found class:', className, 'for class_id:', req.body.class_id);
-            } else {
-                className = req.body.class_id;
-                console.log('Class not found for class_id:', req.body.class_id);
-            }
+            const byId = new Map(foundClasses.map((c) => [String(c.class_id), c]));
+            matchedUpdateClasses = requestedUpdateClassIds.map((cid) => byId.get(String(cid))).filter(Boolean);
         }
+
+        const uniqueUpdateSubjects = Array.from(new Set(
+            matchedUpdateClasses.map((c) => String(c.subject || '').trim()).filter(Boolean)
+        ));
+        const uniqueUpdateTeachers = Array.from(new Set(
+            matchedUpdateClasses.map((c) => String(c.teacher_name || '').trim()).filter(Boolean)
+        ));
+        const uniqueUpdateClassNames = Array.from(new Set(
+            matchedUpdateClasses.map((c) => String(c.class_name || c.class_id || '').trim()).filter(Boolean)
+        ));
+
+        let className = uniqueUpdateClassNames.length > 0
+            ? uniqueUpdateClassNames.join(', ')
+            : (req.body.class_name || req.body.class_id || null);
+        let resolvedTeacherName = uniqueUpdateTeachers.length > 0
+            ? uniqueUpdateTeachers.join(', ')
+            : (req.body.teacher_name || null);
+        const resolvedUpdateSubjects = uniqueUpdateSubjects.length > 0
+            ? uniqueUpdateSubjects.join(', ')
+            : subjects;
 
         // Update student details
         const studentDetail = await StudentDetail.findOne({
@@ -570,7 +707,7 @@ const updateStudent = async (req, res) => {
             shy_attempt,
             school_name,
             al_exam_year: parseInt(al_exam_year),
-            subjects,
+            subjects: resolvedUpdateSubjects,
             parent_name,
             parent_phone,
             parent_email: parent_email && String(parent_email).trim()
@@ -582,6 +719,45 @@ const updateStudent = async (req, res) => {
             profile_picture: uploadedImageRelPath || req.body.profile_picture || studentDetail.profile_picture
         }, { transaction });
 
+        // Sync StudentEnrollment rows when classes were edited
+        if (hasEnrollmentUpdate && matchedUpdateClasses.length > 0) {
+            const targetIds = matchedUpdateClasses.map((c) => c.class_id);
+            const targetIdSet = new Set(targetIds.map(String));
+
+            const existingEnrollments = await StudentEnrollment.findAll({
+                where: { student_id: id },
+                transaction
+            });
+            const existingByClass = new Map(existingEnrollments.map((e) => [String(e.class_id), e]));
+
+            // Activate or create all selected classes
+            for (const cid of targetIds) {
+                const existing = existingByClass.get(String(cid));
+                if (existing) {
+                    if (existing.enrollment_status !== 'active') {
+                        await existing.update({ enrollment_status: 'active' }, { transaction });
+                    }
+                } else {
+                    await StudentEnrollment.create({
+                        student_id: id,
+                        class_id: cid,
+                        enrollment_status: 'active',
+                        enrollment_type: 'regular',
+                        enrollment_date: new Date()
+                    }, { transaction });
+                }
+            }
+
+            // Deactivate enrollments that were explicitly removed in the multi-class editor
+            if (req.body.class_enrollments !== undefined || req.body.class_ids !== undefined) {
+                for (const enr of existingEnrollments) {
+                    if (!targetIdSet.has(String(enr.class_id)) && enr.enrollment_status === 'active') {
+                        await enr.update({ enrollment_status: 'inactive' }, { transaction });
+                    }
+                }
+            }
+        }
+
         // Commit the transaction
         await transaction.commit();
 
@@ -591,10 +767,12 @@ const updateStudent = async (req, res) => {
             entityName: `${user.name} (${user.id})`,
             details: `Updated student profile (${className || studentDetail.class_name || ''})`,
             studentId: user.id,
-            classId: req.body.class_id || null,
-            teacherNames: (resolvedTeacherName || studentDetail.teacher_name)
-                ? [resolvedTeacherName || studentDetail.teacher_name]
-                : [],
+            classId: matchedUpdateClasses[0]?.class_id || req.body.class_id || null,
+            teacherNames: uniqueUpdateTeachers.length > 0
+                ? uniqueUpdateTeachers
+                : ((resolvedTeacherName || studentDetail.teacher_name)
+                    ? [resolvedTeacherName || studentDetail.teacher_name]
+                    : []),
             notifyTeacherAdmins: true,
             notifyOnSuperAdmin: true,
         });
@@ -1597,41 +1775,65 @@ const publicRegisterStudent = async (req, res) => {
             });
         }
 
-        // Resolve requested class(es)
+        // Resolve requested class(es) (supports class_enrollments, class_ids, or single class_id)
         let requestedClassIds = [];
+        const addReqId = (val) => {
+            const s = String(val || '').trim();
+            if (s && !requestedClassIds.includes(s)) requestedClassIds.push(s);
+        };
+        if (req.body.class_enrollments) {
+            try {
+                const parsed = typeof req.body.class_enrollments === 'string'
+                    ? JSON.parse(req.body.class_enrollments)
+                    : req.body.class_enrollments;
+                if (Array.isArray(parsed)) {
+                    parsed.forEach((item) => addReqId(item?.class_id || item?.classId));
+                }
+            } catch {}
+        }
         if (req.body.class_ids) {
             try {
                 const parsed = typeof req.body.class_ids === 'string'
                     ? JSON.parse(req.body.class_ids)
                     : req.body.class_ids;
                 if (Array.isArray(parsed)) {
-                    requestedClassIds = parsed.map((id) => String(id).trim()).filter(Boolean);
+                    parsed.forEach((cid) => addReqId(cid));
                 }
             } catch {
                 // fallback below
             }
         }
         if (requestedClassIds.length === 0 && req.body.class_id) {
-            requestedClassIds = [String(req.body.class_id).trim()];
+            addReqId(req.body.class_id);
         }
 
         let matchedClasses = [];
         if (requestedClassIds.length > 0) {
-            matchedClasses = await Classes.findAll({
+            const found = await Classes.findAll({
                 where: {
                     class_id: { [Op.in]: requestedClassIds },
                     status: 'active',
                 },
                 transaction,
             });
+            const byId = new Map(found.map((c) => [String(c.class_id), c]));
+            matchedClasses = requestedClassIds.map((cid) => byId.get(String(cid))).filter(Boolean);
         }
 
         const primaryClass = matchedClasses[0] || null;
-        const className = primaryClass ? (primaryClass.class_name || primaryClass.class_id) : (req.body.class_name || null);
-        const resolvedTeacherName =
-            (req.body.teacher_name && String(req.body.teacher_name).trim()) ||
-            primaryClass?.teacher_name ||
-            null;
+        const uniqueOnlineSubjects = Array.from(new Set(matchedClasses.map((c) => String(c.subject || '').trim()).filter(Boolean)));
+        const uniqueOnlineTeachers = Array.from(new Set(matchedClasses.map((c) => String(c.teacher_name || '').trim()).filter(Boolean)));
+        const uniqueOnlineClassNames = Array.from(new Set(matchedClasses.map((c) => String(c.class_name || c.class_id || '').trim()).filter(Boolean)));
+
+        const className = uniqueOnlineClassNames.length > 0
+            ? uniqueOnlineClassNames.join(', ')
+            : (req.body.class_name || null);
+        const resolvedTeacherName = uniqueOnlineTeachers.length > 0
+            ? uniqueOnlineTeachers.join(', ')
+            : ((req.body.teacher_name && String(req.body.teacher_name).trim()) || null);
+        const resolvedOnlineSubjects = uniqueOnlineSubjects.length > 0
+            ? uniqueOnlineSubjects.join(', ')
+            : String(req.body.subjects || '').trim();
 
         const userId = await generateUserId(transaction);
 
@@ -1664,7 +1866,7 @@ const publicRegisterStudent = async (req, res) => {
                 shy_attempt: String(req.body.shy_attempt).trim(),
                 school_name: String(req.body.school_name).trim(),
                 al_exam_year: parseInt(req.body.al_exam_year, 10),
-                subjects: String(req.body.subjects).trim(),
+                subjects: resolvedOnlineSubjects,
                 parent_name: String(req.body.parent_name).trim(),
                 parent_phone: String(req.body.parent_phone).trim(),
                 parent_email: req.body.parent_email && String(req.body.parent_email).trim()
@@ -1723,7 +1925,7 @@ const publicRegisterStudent = async (req, res) => {
                 entityName: `${user.name} (${user.id})`,
                 details: className ? `Online self-registration • Class: ${className}` : 'Online self-registration',
                 classId: primaryClass?.class_id || null,
-                teacherNames: resolvedTeacherName ? [resolvedTeacherName] : [],
+                teacherNames: uniqueOnlineTeachers.length > 0 ? uniqueOnlineTeachers : (resolvedTeacherName ? [resolvedTeacherName] : []),
                 notifyTeacherAdmins: true,
                 notifyOnSuperAdmin: true,
             });

@@ -46,6 +46,8 @@ import {
     UploadFile as UploadFileIcon,
     Login as LoginIcon,
     Class as ClassIcon,
+    Add as AddIcon,
+    Delete as DeleteIcon,
 } from '@mui/icons-material';
 import { useTheme as useThemeContext } from '../context/ThemeContext';
 import { useOrganization } from '../context/OrganizationContext';
@@ -87,6 +89,9 @@ const StudentRegister = () => {
     const [submitting, setSubmitting] = useState(false);
     const [error, setError] = useState('');
     const [fieldErrors, setFieldErrors] = useState({});
+    const createEmptyEnrollment = () => ({ subject: '', teacher_name: '', class_id: '' });
+    const [classEnrollments, setClassEnrollments] = useState([createEmptyEnrollment()]);
+    const [enrollmentRowErrors, setEnrollmentRowErrors] = useState([]);
     const [idCardFile, setIdCardFile] = useState(null);
     const [idCardPreview, setIdCardPreview] = useState('');
     const [registeredResult, setRegisteredResult] = useState(null);
@@ -136,6 +141,11 @@ const StudentRegister = () => {
                     if (preClassId) {
                         const matched = loadedClasses.find((c) => String(c.class_id) === String(preClassId));
                         if (matched) {
+                            setClassEnrollments([{
+                                subject: matched.subject || '',
+                                teacher_name: matched.teacher_name || '',
+                                class_id: matched.class_id,
+                            }]);
                             setFormData((prev) => ({
                                 ...prev,
                                 subjects: matched.subject || prev.subjects,
@@ -201,6 +211,99 @@ const StudentRegister = () => {
         () => classes.find((c) => String(c.class_id) === String(formData.class_id)) || null,
         [classes, formData.class_id]
     );
+
+    const getRowTeachers = (subjName) => {
+        const subjLower = String(subjName || '').trim().toLowerCase();
+        if (!subjLower) return [];
+        const byName = new Map();
+        availableTeachers.forEach((t) => {
+            if (t?.name && String(t.subjects || '').toLowerCase().includes(subjLower)) {
+                byName.set(t.name.toLowerCase(), t);
+            }
+        });
+        classes.forEach((c) => {
+            const cSubj = String(c.subject || '').trim().toLowerCase();
+            const tName = String(c.teacher_name || '').trim();
+            if (tName && cSubj === subjLower && !byName.has(tName.toLowerCase())) {
+                byName.set(tName.toLowerCase(), { id: c.teacher_id || tName, name: tName });
+            }
+        });
+        return Array.from(byName.values());
+    };
+
+    const getRowClasses = (row) => {
+        const subjLower = String(row?.subject || '').trim().toLowerCase();
+        const tLower = String(row?.teacher_name || '').trim().toLowerCase();
+        return classes.filter((cls) => {
+            if (subjLower && String(cls.subject || '').trim().toLowerCase() !== subjLower) return false;
+            if (tLower && String(cls.teacher_name || '').trim().toLowerCase() !== tLower) return false;
+            return true;
+        });
+    };
+
+    const syncEnrollmentsToForm = (nextRows) => {
+        setClassEnrollments(nextRows);
+        const subjs = Array.from(new Set(nextRows.map((r) => String(r.subject || '').trim()).filter(Boolean)));
+        const tchs = Array.from(new Set(nextRows.map((r) => String(r.teacher_name || '').trim()).filter(Boolean)));
+        const firstCid = nextRows.find((r) => r.class_id)?.class_id || '';
+        setFormData((prev) => ({
+            ...prev,
+            subjects: subjs.join(', '),
+            teacher_name: tchs.join(', '),
+            class_id: firstCid,
+        }));
+    };
+
+    const handleEnrollmentChange = (rowIdx, field, value) => {
+        setError('');
+        const nextRows = classEnrollments.map((row, idx) => {
+            if (idx !== rowIdx) return row;
+            const updated = { ...row, [field]: value };
+            if (field === 'subject') {
+                updated.teacher_name = '';
+                updated.class_id = '';
+            } else if (field === 'teacher_name') {
+                updated.class_id = '';
+            } else if (field === 'class_id') {
+                const picked = classes.find((c) => String(c.class_id) === String(value));
+                if (picked) {
+                    if (!updated.subject && picked.subject) updated.subject = picked.subject;
+                    if (!updated.teacher_name && picked.teacher_name) updated.teacher_name = picked.teacher_name;
+                }
+            }
+            return updated;
+        });
+        setEnrollmentRowErrors((prev) => prev.map((e, i) => (i === rowIdx ? {} : e)));
+        syncEnrollmentsToForm(nextRows);
+    };
+
+    const handleAddEnrollment = () => {
+        setClassEnrollments((prev) => [...prev, createEmptyEnrollment()]);
+        setEnrollmentRowErrors((prev) => [...prev, {}]);
+    };
+
+    const handleRemoveEnrollment = (rowIdx) => {
+        if (classEnrollments.length <= 1) return;
+        const nextRows = classEnrollments.filter((_, i) => i !== rowIdx);
+        setEnrollmentRowErrors((prev) => prev.filter((_, i) => i !== rowIdx));
+        syncEnrollmentsToForm(nextRows);
+    };
+
+    const selectedClassesSummary = useMemo(() => {
+        const picked = [];
+        const seen = new Set();
+        for (const r of classEnrollments) {
+            if (r.class_id && !seen.has(String(r.class_id))) {
+                seen.add(String(r.class_id));
+                const cls = classes.find((c) => String(c.class_id) === String(r.class_id));
+                if (cls) picked.push(cls);
+            }
+        }
+        return {
+            list: picked,
+            totalFees: picked.reduce((sum, c) => sum + (Number(c.class_fees) || 0), 0),
+        };
+    }, [classEnrollments, classes]);
 
     const colors = useMemo(
         () => ({
@@ -309,10 +412,31 @@ const StudentRegister = () => {
             const yr = Number(formData.al_exam_year);
             if (!yr || yr < 2000 || yr > 2100) errs.al_exam_year = 'Enter a valid A/L exam year';
             if (!formData.shy_attempt) errs.shy_attempt = 'Select shy attempt';
-            if (!formData.subjects) errs.subjects = 'Select a subject';
-            if (filteredClasses.length > 0 && !formData.class_id) {
-                errs.class_id = 'Select a class to enroll in';
-            }
+
+            const seenIds = new Set();
+            let hasRowErr = false;
+            const rowErrs = classEnrollments.map((row) => {
+                const re = {};
+                if (!row.subject) {
+                    re.subject = 'Select a subject';
+                    hasRowErr = true;
+                }
+                const availableForRow = getRowClasses(row);
+                if (availableForRow.length > 0 && !row.class_id) {
+                    re.class_id = 'Select a class to enroll in';
+                    hasRowErr = true;
+                } else if (row.class_id) {
+                    if (seenIds.has(String(row.class_id))) {
+                        re.class_id = 'Already added above';
+                        hasRowErr = true;
+                    } else {
+                        seenIds.add(String(row.class_id));
+                    }
+                }
+                return re;
+            });
+            setEnrollmentRowErrors(rowErrs);
+            if (hasRowErr) errs.class_enrollments = 'Please complete all selected class entries';
         }
 
         if (stepIdx === 2) {
@@ -362,6 +486,16 @@ const StudentRegister = () => {
                     payload.append(key, String(val).trim());
                 }
             });
+            const validEnrollments = classEnrollments
+                .map((r) => ({
+                    subject: String(r.subject || '').trim(),
+                    teacher_name: String(r.teacher_name || '').trim(),
+                    class_id: String(r.class_id || '').trim(),
+                }))
+                .filter((r) => r.class_id);
+            const validClassIds = Array.from(new Set(validEnrollments.map((r) => r.class_id)));
+            payload.append('class_ids', JSON.stringify(validClassIds));
+            payload.append('class_enrollments', JSON.stringify(validEnrollments));
             if (idCardFile) {
                 payload.append('id_card', idCardFile);
             }
@@ -876,91 +1010,195 @@ const StudentRegister = () => {
                                                     {fieldErrors.shy_attempt && <FormHelperText>{fieldErrors.shy_attempt}</FormHelperText>}
                                                 </FormControl>
                                             </Grid>
-                                            <Grid item xs={12} sm={6}>
-                                                <FormControl fullWidth required error={!!fieldErrors.subjects} sx={inputSx}>
-                                                    <InputLabel>Subject</InputLabel>
-                                                    <Select name="subjects" value={formData.subjects} onChange={handleChange} label="Subject">
-                                                        {subjectList.map((subj) => (
-                                                            <MenuItem key={subj} value={subj}>
-                                                                {subj}
-                                                            </MenuItem>
-                                                        ))}
-                                                    </Select>
-                                                    {fieldErrors.subjects && <FormHelperText>{fieldErrors.subjects}</FormHelperText>}
-                                                </FormControl>
-                                            </Grid>
-                                            <Grid item xs={12} sm={6}>
-                                                <FormControl fullWidth sx={inputSx}>
-                                                    <InputLabel>Teacher (Optional Filter)</InputLabel>
-                                                    <Select
-                                                        name="teacher_name"
-                                                        value={formData.teacher_name}
-                                                        onChange={handleChange}
-                                                        label="Teacher (Optional Filter)"
-                                                        disabled={!formData.subjects || filteredTeachers.length === 0}
-                                                    >
-                                                        <MenuItem value="">All Teachers</MenuItem>
-                                                        {filteredTeachers.map((t) => (
-                                                            <MenuItem key={t.id} value={t.name}>
-                                                                {t.name}
-                                                            </MenuItem>
-                                                        ))}
-                                                    </Select>
-                                                </FormControl>
-                                            </Grid>
                                             <Grid item xs={12}>
-                                                <FormControl fullWidth error={!!fieldErrors.class_id} sx={inputSx}>
-                                                    <InputLabel>Select Class to Enroll</InputLabel>
-                                                    <Select
-                                                        name="class_id"
-                                                        value={formData.class_id}
-                                                        onChange={handleChange}
-                                                        label="Select Class to Enroll"
-                                                        disabled={!formData.subjects || loadingOptions}
-                                                    >
-                                                        {filteredClasses.length > 0 ? (
-                                                            filteredClasses.map((cls) => (
-                                                                <MenuItem key={cls.class_id} value={cls.class_id}>
-                                                                    {cls.class_name}
-                                                                    {cls.teacher_name ? ` (${cls.teacher_name})` : ''}
-                                                                    {cls.class_fees ? ` — LKR ${Number(cls.class_fees).toLocaleString()}/mo` : ''}
-                                                                </MenuItem>
-                                                            ))
-                                                        ) : (
-                                                            <MenuItem disabled>
-                                                                {loadingOptions
-                                                                    ? 'Loading classes...'
-                                                                    : formData.subjects
-                                                                        ? `No active ${formData.subjects} classes available`
-                                                                        : 'Select a subject first'}
-                                                            </MenuItem>
-                                                        )}
-                                                    </Select>
-                                                    {fieldErrors.class_id && <FormHelperText>{fieldErrors.class_id}</FormHelperText>}
-                                                </FormControl>
-                                            </Grid>
-
-                                            {selectedClassObj && (
-                                                <Grid item xs={12}>
+                                                <Box
+                                                    sx={{
+                                                        p: 2,
+                                                        borderRadius: 2.5,
+                                                        border: `1px solid ${colors.border}`,
+                                                        backgroundColor: darkMode ? 'rgba(15, 23, 42, 0.5)' : '#F8FAFC',
+                                                    }}
+                                                >
                                                     <Box
                                                         sx={{
-                                                            p: 2,
-                                                            borderRadius: 2.5,
-                                                            backgroundColor: colors.brandSoft,
-                                                            border: `1px solid ${colors.border}`,
+                                                            display: 'flex',
+                                                            alignItems: 'center',
+                                                            justifyContent: 'space-between',
+                                                            flexWrap: 'wrap',
+                                                            gap: 1,
+                                                            mb: 1,
                                                         }}
                                                     >
-                                                        <Typography variant="subtitle2" sx={{ fontWeight: 800, color: colors.textPrimary }}>
-                                                            {selectedClassObj.class_name}
-                                                        </Typography>
-                                                        <Typography variant="caption" sx={{ color: colors.textSecondary, display: 'block', mt: 0.35 }}>
-                                                            Teacher: <strong>{selectedClassObj.teacher_name || 'TBA'}</strong> • Schedule:{' '}
-                                                            <strong>{selectedClassObj.schedule_text}</strong> • Monthly Fee:{' '}
-                                                            <strong>LKR {Number(selectedClassObj.class_fees || 0).toLocaleString()}</strong>
-                                                        </Typography>
+                                                        <Box sx={{ display: 'flex', alignItems: 'center', gap: 1 }}>
+                                                            <ClassIcon sx={{ color: colors.brand, fontSize: 20 }} />
+                                                            <Typography variant="subtitle2" sx={{ fontWeight: 800, color: colors.textPrimary }}>
+                                                                Subjects, Teachers &amp; Classes
+                                                            </Typography>
+                                                            <Chip
+                                                                size="small"
+                                                                label={`${selectedClassesSummary.list.length} selected`}
+                                                                color={selectedClassesSummary.list.length > 0 ? 'primary' : 'default'}
+                                                                sx={{ fontWeight: 700, height: 22 }}
+                                                            />
+                                                        </Box>
+                                                        <Button
+                                                            type="button"
+                                                            size="small"
+                                                            variant="outlined"
+                                                            startIcon={<AddIcon />}
+                                                            onClick={handleAddEnrollment}
+                                                            sx={{
+                                                                borderRadius: 2,
+                                                                textTransform: 'none',
+                                                                fontWeight: 700,
+                                                                borderColor: colors.brand,
+                                                                color: colors.brand,
+                                                            }}
+                                                        >
+                                                            Add Another Subject / Class
+                                                        </Button>
                                                     </Box>
-                                                </Grid>
-                                            )}
+                                                    <Typography variant="caption" sx={{ color: colors.textMuted, display: 'block', mb: 1.75 }}>
+                                                        You can enroll in multiple subjects with different teachers, or multiple classes with the same teacher.
+                                                    </Typography>
+
+                                                    <Box sx={{ display: 'flex', flexDirection: 'column', gap: 1.75 }}>
+                                                        {classEnrollments.map((row, rowIdx) => {
+                                                            const rowTeachers = getRowTeachers(row.subject);
+                                                            const rowClasses = getRowClasses(row);
+                                                            const rowErr = enrollmentRowErrors[rowIdx] || {};
+                                                            const pickedOther = new Set(
+                                                                classEnrollments
+                                                                    .filter((_, idx) => idx !== rowIdx && _.class_id)
+                                                                    .map((r) => String(r.class_id))
+                                                            );
+                                                            return (
+                                                                <Box
+                                                                    key={`reg-enr-${rowIdx}`}
+                                                                    sx={{
+                                                                        p: 1.75,
+                                                                        borderRadius: 2,
+                                                                        border: `1px solid ${Object.keys(rowErr).length ? '#EF4444' : colors.border}`,
+                                                                        backgroundColor: colors.surface,
+                                                                    }}
+                                                                >
+                                                                    <Box sx={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', mb: 1.25 }}>
+                                                                        <Typography variant="caption" sx={{ fontWeight: 800, color: colors.brand, textTransform: 'uppercase' }}>
+                                                                            Class #{rowIdx + 1}
+                                                                        </Typography>
+                                                                        {classEnrollments.length > 1 && (
+                                                                            <IconButton
+                                                                                size="small"
+                                                                                color="error"
+                                                                                onClick={() => handleRemoveEnrollment(rowIdx)}
+                                                                            >
+                                                                                <DeleteIcon fontSize="small" />
+                                                                            </IconButton>
+                                                                        )}
+                                                                    </Box>
+                                                                    <Grid container spacing={1.5}>
+                                                                        <Grid item xs={12} sm={6}>
+                                                                            <FormControl fullWidth required error={!!rowErr.subject} sx={inputSx}>
+                                                                                <InputLabel>Subject</InputLabel>
+                                                                                <Select
+                                                                                    value={row.subject}
+                                                                                    onChange={(e) => handleEnrollmentChange(rowIdx, 'subject', e.target.value)}
+                                                                                    label="Subject"
+                                                                                >
+                                                                                    {subjectList.map((subj) => (
+                                                                                        <MenuItem key={subj} value={subj}>
+                                                                                            {subj}
+                                                                                        </MenuItem>
+                                                                                    ))}
+                                                                                </Select>
+                                                                                {rowErr.subject && <FormHelperText>{rowErr.subject}</FormHelperText>}
+                                                                            </FormControl>
+                                                                        </Grid>
+                                                                        <Grid item xs={12} sm={6}>
+                                                                            <FormControl fullWidth sx={inputSx}>
+                                                                                <InputLabel>Teacher (Optional Filter)</InputLabel>
+                                                                                <Select
+                                                                                    value={row.teacher_name}
+                                                                                    onChange={(e) => handleEnrollmentChange(rowIdx, 'teacher_name', e.target.value)}
+                                                                                    label="Teacher (Optional Filter)"
+                                                                                    disabled={!row.subject || rowTeachers.length === 0}
+                                                                                >
+                                                                                    <MenuItem value="">All Teachers</MenuItem>
+                                                                                    {rowTeachers.map((t) => (
+                                                                                        <MenuItem key={t.id} value={t.name}>
+                                                                                            {t.name}
+                                                                                        </MenuItem>
+                                                                                    ))}
+                                                                                </Select>
+                                                                            </FormControl>
+                                                                        </Grid>
+                                                                        <Grid item xs={12}>
+                                                                            <FormControl fullWidth error={!!rowErr.class_id} sx={inputSx}>
+                                                                                <InputLabel>Select Class to Enroll</InputLabel>
+                                                                                <Select
+                                                                                    value={row.class_id}
+                                                                                    onChange={(e) => handleEnrollmentChange(rowIdx, 'class_id', e.target.value)}
+                                                                                    label="Select Class to Enroll"
+                                                                                    disabled={!row.subject || loadingOptions}
+                                                                                >
+                                                                                    {rowClasses.length > 0 ? (
+                                                                                        rowClasses.map((cls) => {
+                                                                                            const isDup = pickedOther.has(String(cls.class_id));
+                                                                                            return (
+                                                                                                <MenuItem key={cls.class_id} value={cls.class_id} disabled={isDup}>
+                                                                                                    {cls.class_name}
+                                                                                                    {cls.teacher_name ? ` (${cls.teacher_name})` : ''}
+                                                                                                    {cls.class_fees ? ` — LKR ${Number(cls.class_fees).toLocaleString()}/mo` : ''}
+                                                                                                    {isDup ? ' (Already added)' : ''}
+                                                                                                </MenuItem>
+                                                                                            );
+                                                                                        })
+                                                                                    ) : (
+                                                                                        <MenuItem disabled>
+                                                                                            {loadingOptions
+                                                                                                ? 'Loading classes...'
+                                                                                                : row.subject
+                                                                                                    ? `No active ${row.subject} classes available`
+                                                                                                    : 'Select a subject first'}
+                                                                                        </MenuItem>
+                                                                                    )}
+                                                                                </Select>
+                                                                                {rowErr.class_id && <FormHelperText>{rowErr.class_id}</FormHelperText>}
+                                                                            </FormControl>
+                                                                        </Grid>
+                                                                    </Grid>
+                                                                </Box>
+                                                            );
+                                                        })}
+                                                    </Box>
+
+                                                    {selectedClassesSummary.list.length > 0 && (
+                                                        <Box
+                                                            sx={{
+                                                                mt: 2,
+                                                                p: 1.5,
+                                                                borderRadius: 2,
+                                                                backgroundColor: colors.brandSoft,
+                                                                border: `1px solid ${colors.border}`,
+                                                            }}
+                                                        >
+                                                            <Typography variant="caption" sx={{ fontWeight: 800, color: colors.textPrimary, display: 'block', mb: 0.75 }}>
+                                                                Selected Classes ({selectedClassesSummary.list.length}) — Total Monthly Fee: LKR {selectedClassesSummary.totalFees.toLocaleString()}
+                                                            </Typography>
+                                                            <Box sx={{ display: 'flex', flexWrap: 'wrap', gap: 0.75 }}>
+                                                                {selectedClassesSummary.list.map((cls) => (
+                                                                    <Chip
+                                                                        key={cls.class_id}
+                                                                        size="small"
+                                                                        label={`${cls.class_name} (${cls.teacher_name || 'TBA'})`}
+                                                                        sx={{ fontWeight: 600 }}
+                                                                    />
+                                                                ))}
+                                                            </Box>
+                                                        </Box>
+                                                    )}
+                                                </Box>
+                                            </Grid>
                                         </Grid>
                                     )}
 

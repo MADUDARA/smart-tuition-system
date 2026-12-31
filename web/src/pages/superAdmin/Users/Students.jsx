@@ -223,6 +223,9 @@ const Students = () => {
         parentPhone: '',
         parentEmail: ''
     });
+    const createEmptyEnrollmentRow = () => ({ subject: '', teacher_name: '', class_id: '' });
+    const [classEnrollments, setClassEnrollments] = useState([createEmptyEnrollmentRow()]);
+    const [enrollmentRowErrors, setEnrollmentRowErrors] = useState([]);
     const [imagePreview, setImagePreview] = useState(null);
     const [qrCodeUrl, setQrCodeUrl] = useState('');
 
@@ -709,6 +712,140 @@ const Students = () => {
         });
     }, [classes, formData.subjects, formData.teacher_name]);
 
+    // Multi-class enrollment helpers (supports multiple subjects, different teachers, or same teacher different classes)
+    const getTeachersForSubject = (subjectName) => {
+        const subjLower = String(subjectName || '').trim().toLowerCase();
+        if (!subjLower) return [];
+        const byName = new Map();
+        teachers.forEach((t) => {
+            if (t?.name && String(t.subjects || '').toLowerCase().includes(subjLower)) {
+                byName.set(String(t.name).trim().toLowerCase(), {
+                    id: t.id || t.name,
+                    name: t.name,
+                    qualification: t.qualification || '',
+                });
+            }
+        });
+        classes.forEach((c) => {
+            const cSubj = String(c.subject || '').trim().toLowerCase();
+            const tName = String(c.teacher_name || c.teacher?.name || '').trim();
+            if (tName && cSubj === subjLower && !byName.has(tName.toLowerCase())) {
+                byName.set(tName.toLowerCase(), { id: c.teacher_id || tName, name: tName, qualification: '' });
+            }
+        });
+        return Array.from(byName.values());
+    };
+
+    const getClassesForEnrollmentRow = (row) => {
+        const subjLower = String(row?.subject || '').trim().toLowerCase();
+        const teacherLower = String(row?.teacher_name || '').trim().toLowerCase();
+        return classes.filter((cls) => {
+            if (subjLower) {
+                const clsSubj = String(cls.subject || '').trim().toLowerCase();
+                const clsName = String(cls.class_name || '').trim().toLowerCase();
+                if (clsSubj ? clsSubj !== subjLower : !clsName.includes(subjLower)) return false;
+            }
+            if (teacherLower) {
+                const clsTeacher = String(cls.teacher_name || cls.teacher?.name || '').trim().toLowerCase();
+                if (clsTeacher !== teacherLower) return false;
+            }
+            return true;
+        });
+    };
+
+    const syncEnrollmentRowsToForm = (nextRows) => {
+        setClassEnrollments(nextRows);
+        const subjectsArr = Array.from(new Set(nextRows.map((r) => String(r.subject || '').trim()).filter(Boolean)));
+        const teachersArr = Array.from(new Set(nextRows.map((r) => String(r.teacher_name || '').trim()).filter(Boolean)));
+        const primaryClassId = nextRows.find((r) => r.class_id)?.class_id || '';
+        setFormData((prev) => ({
+            ...prev,
+            subjects: subjectsArr.join(', '),
+            teacher_name: teachersArr.join(', '),
+            class_id: primaryClassId,
+        }));
+        setErrors((prev) => ({
+            ...prev,
+            subjects: subjectsArr.length > 0 ? '' : prev.subjects,
+            teacher_name: teachersArr.length > 0 ? '' : prev.teacher_name,
+            class_id: primaryClassId ? '' : prev.class_id,
+        }));
+    };
+
+    const handleEnrollmentRowChange = (rowIdx, field, value) => {
+        const nextRows = classEnrollments.map((row, idx) => {
+            if (idx !== rowIdx) return row;
+            const updated = { ...row, [field]: value };
+
+            if (field === 'subject') {
+                const subjLower = String(value || '').trim().toLowerCase();
+                const validTeachers = getTeachersForSubject(value);
+                if (
+                    updated.teacher_name &&
+                    !validTeachers.some((t) => t.name.toLowerCase() === String(updated.teacher_name).trim().toLowerCase())
+                ) {
+                    updated.teacher_name = '';
+                }
+                const currentCls = classes.find((c) => String(c.class_id) === String(updated.class_id));
+                const classOk =
+                    currentCls &&
+                    (!subjLower || String(currentCls.subject || '').trim().toLowerCase() === subjLower) &&
+                    (!updated.teacher_name ||
+                        String(currentCls.teacher_name || currentCls.teacher?.name || '').trim().toLowerCase() ===
+                            String(updated.teacher_name).trim().toLowerCase());
+                if (!classOk) updated.class_id = '';
+            } else if (field === 'teacher_name') {
+                const teacherLower = String(value || '').trim().toLowerCase();
+                const currentCls = classes.find((c) => String(c.class_id) === String(updated.class_id));
+                if (
+                    currentCls &&
+                    teacherLower &&
+                    String(currentCls.teacher_name || currentCls.teacher?.name || '').trim().toLowerCase() !== teacherLower
+                ) {
+                    updated.class_id = '';
+                }
+            } else if (field === 'class_id') {
+                const pickedCls = classes.find((c) => String(c.class_id) === String(value));
+                if (pickedCls) {
+                    if (!updated.subject && pickedCls.subject) updated.subject = pickedCls.subject;
+                    if (!updated.teacher_name && (pickedCls.teacher_name || pickedCls.teacher?.name)) {
+                        updated.teacher_name = pickedCls.teacher_name || pickedCls.teacher?.name;
+                    }
+                }
+            }
+            return updated;
+        });
+
+        setEnrollmentRowErrors((prev) => prev.map((err, idx) => (idx === rowIdx ? {} : err)));
+        syncEnrollmentRowsToForm(nextRows);
+    };
+
+    const handleAddEnrollmentRow = () => {
+        setClassEnrollments((prev) => [...prev, createEmptyEnrollmentRow()]);
+        setEnrollmentRowErrors((prev) => [...prev, {}]);
+    };
+
+    const handleRemoveEnrollmentRow = (rowIdx) => {
+        if (classEnrollments.length <= 1) return;
+        const nextRows = classEnrollments.filter((_, idx) => idx !== rowIdx);
+        setEnrollmentRowErrors((prev) => prev.filter((_, idx) => idx !== rowIdx));
+        syncEnrollmentRowsToForm(nextRows);
+    };
+
+    const selectedEnrollmentSummary = useMemo(() => {
+        const picked = [];
+        const seen = new Set();
+        for (const row of classEnrollments) {
+            if (row.class_id && !seen.has(String(row.class_id))) {
+                seen.add(String(row.class_id));
+                const cls = classes.find((c) => String(c.class_id) === String(row.class_id));
+                if (cls) picked.push(cls);
+            }
+        }
+        const totalFees = picked.reduce((sum, c) => sum + (parseFloat(c.class_fees) || 0), 0);
+        return { count: picked.length, classes: picked, totalFees };
+    }, [classEnrollments, classes]);
+
     const generateNextId = () => {
         if (students.length === 0) {
             return 'STU_001';
@@ -788,7 +925,16 @@ const Students = () => {
                 }
             }
 
-            // Resolve class_id & teacher_name from student record or loaded classes list
+            // Resolve all enrolled classes (supports multiple subjects, teachers & classes per student)
+            let initialRows = [];
+            if (Array.isArray(student.enrolled_classes) && student.enrolled_classes.length > 0) {
+                initialRows = student.enrolled_classes.map((ec) => ({
+                    subject: ec.subject || '',
+                    teacher_name: ec.teacher_name || '',
+                    class_id: ec.class_id || '',
+                }));
+            }
+
             let resolvedClassId = student.class_id || '';
             let resolvedTeacherName = student.teacher_name || '';
             const matchedClass = classes.find((c) =>
@@ -804,6 +950,19 @@ const Students = () => {
             if (!resolvedTeacherName && matchedClass?.teacher_name) {
                 resolvedTeacherName = matchedClass.teacher_name;
             }
+
+            if (initialRows.length === 0) {
+                const fallbackSubject = matchedClass?.subject || String(student.subjects || '').split(',')[0].trim();
+                const fallbackTeacher = matchedClass?.teacher_name || String(resolvedTeacherName || '').split(',')[0].trim();
+                initialRows = [{
+                    subject: fallbackSubject || '',
+                    teacher_name: fallbackTeacher || '',
+                    class_id: resolvedClassId || '',
+                }];
+            }
+
+            setClassEnrollments(initialRows);
+            setEnrollmentRowErrors([]);
 
             setFormData({
                 id: student.id,
@@ -824,12 +983,12 @@ const Students = () => {
                 shy_attempt: student.shy_attempt || 'First Shy',
                 school_name: student.school_name || '',
                 al_exam_year: student.al_exam_year || new Date().getFullYear(),
-                subjects: student.subjects || '',
-                teacher_name: resolvedTeacherName,
+                subjects: Array.from(new Set(initialRows.map((r) => r.subject).filter(Boolean))).join(', ') || student.subjects || '',
+                teacher_name: Array.from(new Set(initialRows.map((r) => r.teacher_name).filter(Boolean))).join(', ') || resolvedTeacherName,
                 parentName: student.parentName || '',
                 parentPhone: student.parentPhone || '',
                 parentEmail: student.parentEmail || '',
-                class_id: resolvedClassId,
+                class_id: initialRows[0]?.class_id || resolvedClassId,
             });
             const rawImgPath = student.profile_picture || student.id_card_path;
             const resolvedImgUrl = rawImgPath
@@ -869,6 +1028,8 @@ const Students = () => {
                 parentEmail: '',
                 class_id: '',
             });
+            setClassEnrollments([createEmptyEnrollmentRow()]);
+            setEnrollmentRowErrors([]);
             setImagePreview(null);
         }
         setShowAllDistrictSchools(false);
@@ -909,6 +1070,8 @@ const Students = () => {
             parentEmail: '',
             class_id: '',
         });
+        setClassEnrollments([createEmptyEnrollmentRow()]);
+        setEnrollmentRowErrors([]);
         setImagePreview(null);
         // Clear all validation errors
         setErrors({
@@ -988,12 +1151,25 @@ const Students = () => {
             formDataToSend.append('shy_attempt', formData.shy_attempt);
             formDataToSend.append('school_name', formData.school_name);
             formDataToSend.append('al_exam_year', formData.al_exam_year);
-            formDataToSend.append('subjects', formData.subjects);
-            formDataToSend.append('teacher_name', formData.teacher_name || '');
+            const validEnrollments = classEnrollments
+                .map((r) => ({
+                    subject: String(r.subject || '').trim(),
+                    teacher_name: String(r.teacher_name || '').trim(),
+                    class_id: String(r.class_id || '').trim(),
+                }))
+                .filter((r) => r.class_id);
+            const validClassIds = Array.from(new Set(validEnrollments.map((r) => r.class_id)));
+            const combinedSubjects = Array.from(new Set(validEnrollments.map((r) => r.subject).filter(Boolean))).join(', ') || formData.subjects;
+            const combinedTeachers = Array.from(new Set(validEnrollments.map((r) => r.teacher_name).filter(Boolean))).join(', ') || formData.teacher_name || '';
+
+            formDataToSend.append('subjects', combinedSubjects);
+            formDataToSend.append('teacher_name', combinedTeachers);
             formDataToSend.append('parent_name', formData.parentName);
             formDataToSend.append('parent_phone', formData.parentPhone);
             formDataToSend.append('parent_email', formData.parentEmail || '');
-            formDataToSend.append('class_id', formData.class_id || '');
+            formDataToSend.append('class_id', validClassIds[0] || formData.class_id || '');
+            formDataToSend.append('class_ids', JSON.stringify(validClassIds));
+            formDataToSend.append('class_enrollments', JSON.stringify(validEnrollments));
             formDataToSend.append('student_type', formData.student_type === 'online' ? 'online' : 'physical');
 
             // Add file if selected
@@ -1033,63 +1209,80 @@ const Students = () => {
             let finalMessage = isEditing ? 'Student updated successfully' : 'Student registered successfully';
             let finalSeverity = 'success';
 
-            if (!isEditing && formData.class_id && regPayment.mode !== 'pay_later') {
+            if (!isEditing && validClassIds.length > 0 && regPayment.mode !== 'pay_later') {
                 const newStudentId = data?.data?.user?.id || formData.id;
                 if (regPayment.mode === 'pay_now') {
-                    try {
-                        const payRes = await fetch(`${API_BASE_URL}/api/student-payments/process`, {
-                            method: 'POST',
-                            headers: {
-                                'Authorization': `Bearer ${token}`,
-                                'Content-Type': 'application/json',
-                            },
-                            body: JSON.stringify({
-                                student_id: newStudentId,
-                                class_id: formData.class_id,
-                                amount: parseFloat(regPayment.amount),
-                                payment_method: regPayment.payment_method,
-                                billing_month: regPayment.billing_month,
-                                reference_number: regPayment.reference_number.trim(),
-                                description: regPayment.notes.trim(),
-                                currency: 'LKR',
-                            }),
-                        });
-                        const payJson = await payRes.json().catch(() => ({}));
-                        if (payRes.ok && payJson.success) {
-                            finalMessage = `Student registered and payment ${payJson.data?.transaction_id || ''} recorded!`;
-                        } else {
-                            finalSeverity = 'warning';
-                            finalMessage = `Student registered, but payment could not be recorded: ${payJson.message || 'Unknown error'}`;
+                    let paidCount = 0;
+                    const failures = [];
+                    for (const cid of validClassIds) {
+                        const clsObj = classes.find((c) => String(c.class_id) === String(cid));
+                        const amt = validClassIds.length === 1
+                            ? parseFloat(regPayment.amount)
+                            : (parseFloat(clsObj?.class_fees) || (parseFloat(regPayment.amount) / validClassIds.length));
+                        try {
+                            const payRes = await fetch(`${API_BASE_URL}/api/student-payments/process`, {
+                                method: 'POST',
+                                headers: {
+                                    'Authorization': `Bearer ${token}`,
+                                    'Content-Type': 'application/json',
+                                },
+                                body: JSON.stringify({
+                                    student_id: newStudentId,
+                                    class_id: cid,
+                                    amount: amt,
+                                    payment_method: regPayment.payment_method,
+                                    billing_month: regPayment.billing_month,
+                                    reference_number: regPayment.reference_number.trim(),
+                                    description: regPayment.notes.trim(),
+                                    currency: 'LKR',
+                                }),
+                            });
+                            const payJson = await payRes.json().catch(() => ({}));
+                            if (payRes.ok && payJson.success) {
+                                paidCount++;
+                            } else {
+                                failures.push(payJson.message || clsObj?.class_name || cid);
+                            }
+                        } catch {
+                            failures.push(clsObj?.class_name || cid);
                         }
-                    } catch (payErr) {
+                    }
+                    if (paidCount === validClassIds.length) {
+                        finalMessage = validClassIds.length > 1
+                            ? `Student registered in ${validClassIds.length} classes and all payments recorded!`
+                            : 'Student registered and payment recorded!';
+                    } else {
                         finalSeverity = 'warning';
-                        finalMessage = 'Student registered, but failed to record payment. You can record it on Student Payments.';
+                        finalMessage = `Student registered (${paidCount}/${validClassIds.length} payments recorded). ${failures.length ? `Pending: ${failures.join(', ')}` : ''}`;
                     }
                 } else if (regPayment.mode === 'free_card') {
-                    try {
-                        const fcRes = await fetch(`${API_BASE_URL}/api/free-cards`, {
-                            method: 'POST',
-                            headers: {
-                                'Authorization': `Bearer ${token}`,
-                                'Content-Type': 'application/json',
-                            },
-                            body: JSON.stringify({
-                                student_id: newStudentId,
-                                class_id: formData.class_id,
-                                reason: regPayment.free_card_reason.trim(),
-                            }),
-                        });
-                        const fcJson = await fcRes.json().catch(() => ({}));
-                        if (fcRes.ok && fcJson.success) {
-                            finalMessage = 'Student registered and Free Card assigned!';
-                            fetchActiveFreeCards();
-                        } else {
-                            finalSeverity = 'warning';
-                            finalMessage = `Student registered, but Free Card could not be assigned: ${fcJson.message || 'Unknown error'}`;
-                        }
-                    } catch (fcErr) {
+                    let grantedCount = 0;
+                    for (const cid of validClassIds) {
+                        try {
+                            const fcRes = await fetch(`${API_BASE_URL}/api/free-cards`, {
+                                method: 'POST',
+                                headers: {
+                                    'Authorization': `Bearer ${token}`,
+                                    'Content-Type': 'application/json',
+                                },
+                                body: JSON.stringify({
+                                    student_id: newStudentId,
+                                    class_id: cid,
+                                    reason: regPayment.free_card_reason.trim(),
+                                }),
+                            });
+                            const fcJson = await fcRes.json().catch(() => ({}));
+                            if (fcRes.ok && fcJson.success) grantedCount++;
+                        } catch {}
+                    }
+                    if (grantedCount > 0) fetchActiveFreeCards();
+                    if (grantedCount === validClassIds.length) {
+                        finalMessage = validClassIds.length > 1
+                            ? `Student registered and Free Cards assigned for all ${validClassIds.length} classes!`
+                            : 'Student registered and Free Card assigned!';
+                    } else {
                         finalSeverity = 'warning';
-                        finalMessage = 'Student registered, but failed to assign Free Card.';
+                        finalMessage = `Student registered (${grantedCount}/${validClassIds.length} Free Cards assigned).`;
                     }
                 }
             }
@@ -1362,10 +1555,10 @@ const Students = () => {
         const newErrors = {};
         let isValid = true;
 
-        // Validate all fields
+        // Validate all fields (Subject/Teacher/Class validated per enrollment row below)
         const fieldsToValidate = [
             'name', 'email', 'phone', 'password', 'birthday', 'nic', 'gender', 'shy_attempt',
-            'school_name', 'al_exam_year', 'subjects', 'teacher_name', 'class_id',
+            'school_name', 'al_exam_year',
             'street', 'city', 'district', 'country', 'parentName', 'parentPhone', 'parentEmail'
         ];
 
@@ -1373,9 +1566,38 @@ const Students = () => {
             const error = validateField(field, formData[field]);
             newErrors[field] = error;
             if (error) {
+                isValid = false;
+            }
+        });
+
+        // Validate multi-class enrollment rows
+        const seenClassIds = new Set();
+        const rowErrs = classEnrollments.map((row) => {
+            const rErr = {};
+            if (!String(row.subject || '').trim()) {
+                rErr.subject = 'Select a subject';
+                isValid = false;
+            }
+            if (!String(row.teacher_name || '').trim()) {
+                rErr.teacher_name = 'Select a teacher';
+                isValid = false;
+            }
+            if (!String(row.class_id || '').trim()) {
+                rErr.class_id = 'Select a class';
+                isValid = false;
+            } else if (seenClassIds.has(String(row.class_id))) {
+                rErr.class_id = 'This class is already added above';
+                isValid = false;
+            } else {
+                seenClassIds.add(String(row.class_id));
+            }
+            return rErr;
+        });
+        setEnrollmentRowErrors(rowErrs);
+        if (seenClassIds.size === 0) {
+            newErrors.class_id = 'Please select at least one class';
             isValid = false;
         }
-        });
 
         setErrors(newErrors);
 
@@ -1387,9 +1609,12 @@ const Students = () => {
                 paymentErr = 'Enter a valid payment amount greater than 0';
                 isValid = false;
             }
-        } else if (!selectedStudent && regPayment.mode === 'free_card' && formData.class_id) {
-            const selectedCls = classes.find((c) => String(c.class_id) === String(formData.class_id));
-            if (selectedCls && String(selectedCls.status || 'active').toLowerCase() !== 'active') {
+        } else if (!selectedStudent && regPayment.mode === 'free_card' && seenClassIds.size > 0) {
+            const hasInactive = Array.from(seenClassIds).some((cid) => {
+                const cls = classes.find((c) => String(c.class_id) === String(cid));
+                return cls && String(cls.status || 'active').toLowerCase() !== 'active';
+            });
+            if (hasInactive) {
                 paymentErr = 'Cannot assign a Free Card for an inactive class';
                 isValid = false;
             }
@@ -2293,82 +2518,249 @@ const Students = () => {
                                         <FormHelperText>{errors.shy_attempt}</FormHelperText>
                                     )}
                                 </FormControl>
-                                <FormControl fullWidth error={!!errors.subjects} sx={textFieldStyles}>
-                                    <InputLabel>Subject</InputLabel>
-                                    <Select
-                                        name="subjects"
-                                        value={formData.subjects}
-                                        onChange={handleFormChange}
-                                        label="Subject"
-                                        MenuProps={selectMenuProps}
+                                {/* Multi-Subject / Multi-Teacher / Multi-Class Enrollments */}
+                                <Box
+                                    sx={{
+                                        p: 2,
+                                        borderRadius: '14px',
+                                        border: `1px solid ${darkMode ? 'rgba(148, 163, 184, 0.22)' : '#CBD5E1'}`,
+                                        backgroundColor: darkMode ? 'rgba(15, 23, 42, 0.45)' : '#F8FAFC',
+                                    }}
+                                >
+                                    <Box
+                                        sx={{
+                                            display: 'flex',
+                                            alignItems: 'center',
+                                            justifyContent: 'space-between',
+                                            flexWrap: 'wrap',
+                                            gap: 1,
+                                            mb: 1,
+                                        }}
                                     >
-                                        {Array.from(
-                                            new Set([...(orgSettings.subjects || []), ...(formData.subjects ? [formData.subjects] : [])])
-                                        ).map((subject) => (
-                                            <MenuItem key={subject} value={subject}>
-                                                {subject}
-                                            </MenuItem>
-                                        ))}
-                                    </Select>
-                                    {errors.subjects && (
-                                        <FormHelperText>{errors.subjects}</FormHelperText>
-                                    )}
-                                </FormControl>
-                                <FormControl fullWidth error={!!errors.teacher_name} sx={textFieldStyles}>
-                                    <InputLabel>Teacher</InputLabel>
-                                    <Select
-                                        name="teacher_name"
-                                        value={formData.teacher_name || ''}
-                                        onChange={handleFormChange}
-                                        label="Teacher"
-                                        disabled={!formData.subjects}
-                                        MenuProps={selectMenuProps}
+                                        <Box sx={{ display: 'flex', alignItems: 'center', gap: 1 }}>
+                                            <ClassIcon sx={{ color: 'var(--org-primary, #4F46E5)', fontSize: 20 }} />
+                                            <Typography variant="subtitle1" sx={{ fontWeight: 700, color: darkMode ? '#F8FAFC' : '#0F172A' }}>
+                                                Subjects, Teachers &amp; Classes
+                                            </Typography>
+                                            <Chip
+                                                size="small"
+                                                label={`${selectedEnrollmentSummary.count} selected`}
+                                                color={selectedEnrollmentSummary.count > 0 ? 'primary' : 'default'}
+                                                sx={{ fontWeight: 700, height: 22 }}
+                                            />
+                                        </Box>
+                                        <Button
+                                            type="button"
+                                            size="small"
+                                            variant="outlined"
+                                            startIcon={<AddIcon />}
+                                            onClick={handleAddEnrollmentRow}
+                                            sx={{
+                                                borderRadius: '10px',
+                                                textTransform: 'none',
+                                                fontWeight: 700,
+                                                borderColor: 'var(--org-primary, #4F46E5)',
+                                                color: 'var(--org-primary, #4F46E5)',
+                                            }}
+                                        >
+                                            Add Another Subject / Class
+                                        </Button>
+                                    </Box>
+                                    <Typography
+                                        variant="caption"
+                                        sx={{ display: 'block', mb: 2, color: darkMode ? '#94A3B8' : '#64748B' }}
                                     >
-                                        {formData.teacher_name &&
-                                            !filteredTeachers.some((t) => t.name === formData.teacher_name) && (
-                                                <MenuItem value={formData.teacher_name}>
-                                                    {formData.teacher_name}
-                                                </MenuItem>
-                                            )}
-                                        {filteredTeachers.map((teacher) => (
-                                            <MenuItem key={teacher.id} value={teacher.name}>
-                                                {teacher.name}{teacher.qualification ? ` - ${teacher.qualification}` : ''}
-                                            </MenuItem>
-                                        ))}
-                                    </Select>
-                                    {errors.teacher_name && (
-                                        <FormHelperText>{errors.teacher_name}</FormHelperText>
+                                        A student can join multiple subjects with different teachers, or multiple classes (e.g. Theory &amp; Revision) with the same teacher.
+                                    </Typography>
+
+                                    <Box sx={{ display: 'flex', flexDirection: 'column', gap: 2 }}>
+                                        {classEnrollments.map((row, rowIdx) => {
+                                            const rowTeachers = getTeachersForSubject(row.subject);
+                                            const rowClasses = getClassesForEnrollmentRow(row);
+                                            const rowErr = enrollmentRowErrors[rowIdx] || {};
+                                            const pickedInOtherRows = new Set(
+                                                classEnrollments
+                                                    .filter((_, idx) => idx !== rowIdx && _.class_id)
+                                                    .map((r) => String(r.class_id))
+                                            );
+                                            const allSubjectOptions = Array.from(
+                                                new Set([
+                                                    ...(orgSettings.subjects || []),
+                                                    ...classes.map((c) => c.subject).filter(Boolean),
+                                                    ...(row.subject ? [row.subject] : []),
+                                                ])
+                                            );
+
+                                            return (
+                                                <Box
+                                                    key={`enrollment-row-${rowIdx}`}
+                                                    sx={{
+                                                        p: 2,
+                                                        borderRadius: '12px',
+                                                        border: `1px solid ${
+                                                            Object.keys(rowErr).length > 0
+                                                                ? '#EF4444'
+                                                                : (darkMode ? 'rgba(148, 163, 184, 0.2)' : '#E2E8F0')
+                                                        }`,
+                                                        backgroundColor: darkMode ? '#0F172A' : '#FFFFFF',
+                                                    }}
+                                                >
+                                                    <Box
+                                                        sx={{
+                                                            display: 'flex',
+                                                            alignItems: 'center',
+                                                            justifyContent: 'space-between',
+                                                            mb: 1.5,
+                                                        }}
+                                                    >
+                                                        <Typography
+                                                            variant="caption"
+                                                            sx={{
+                                                                fontWeight: 700,
+                                                                textTransform: 'uppercase',
+                                                                letterSpacing: '0.04em',
+                                                                color: 'var(--org-primary, #4F46E5)',
+                                                            }}
+                                                        >
+                                                            Class Enrollment #{rowIdx + 1}
+                                                        </Typography>
+                                                        {classEnrollments.length > 1 && (
+                                                            <Tooltip title="Remove this class">
+                                                                <IconButton
+                                                                    size="small"
+                                                                    color="error"
+                                                                    onClick={() => handleRemoveEnrollmentRow(rowIdx)}
+                                                                >
+                                                                    <DeleteIcon fontSize="small" />
+                                                                </IconButton>
+                                                            </Tooltip>
+                                                        )}
+                                                    </Box>
+
+                                                    <Box sx={{ display: 'flex', flexDirection: 'column', gap: 2 }}>
+                                                        <FormControl fullWidth error={!!rowErr.subject} sx={textFieldStyles}>
+                                                            <InputLabel>Subject</InputLabel>
+                                                            <Select
+                                                                value={row.subject || ''}
+                                                                onChange={(e) => handleEnrollmentRowChange(rowIdx, 'subject', e.target.value)}
+                                                                label="Subject"
+                                                                MenuProps={selectMenuProps}
+                                                            >
+                                                                {allSubjectOptions.map((subject) => (
+                                                                    <MenuItem key={subject} value={subject}>
+                                                                        {subject}
+                                                                    </MenuItem>
+                                                                ))}
+                                                            </Select>
+                                                            {rowErr.subject && <FormHelperText>{rowErr.subject}</FormHelperText>}
+                                                        </FormControl>
+
+                                                        <FormControl fullWidth error={!!rowErr.teacher_name} sx={textFieldStyles}>
+                                                            <InputLabel>Teacher</InputLabel>
+                                                            <Select
+                                                                value={row.teacher_name || ''}
+                                                                onChange={(e) => handleEnrollmentRowChange(rowIdx, 'teacher_name', e.target.value)}
+                                                                label="Teacher"
+                                                                disabled={!row.subject}
+                                                                MenuProps={selectMenuProps}
+                                                            >
+                                                                {row.teacher_name &&
+                                                                    !rowTeachers.some(
+                                                                        (t) => t.name.toLowerCase() === String(row.teacher_name).trim().toLowerCase()
+                                                                    ) && (
+                                                                        <MenuItem value={row.teacher_name}>
+                                                                            {row.teacher_name}
+                                                                        </MenuItem>
+                                                                    )}
+                                                                {rowTeachers.length > 0 ? (
+                                                                    rowTeachers.map((teacher) => (
+                                                                        <MenuItem key={teacher.id} value={teacher.name}>
+                                                                            {teacher.name}
+                                                                            {teacher.qualification ? ` - ${teacher.qualification}` : ''}
+                                                                        </MenuItem>
+                                                                    ))
+                                                                ) : (
+                                                                    <MenuItem disabled>
+                                                                        {row.subject ? `No teachers found for ${row.subject}` : 'Select a subject first'}
+                                                                    </MenuItem>
+                                                                )}
+                                                            </Select>
+                                                            {rowErr.teacher_name && <FormHelperText>{rowErr.teacher_name}</FormHelperText>}
+                                                        </FormControl>
+
+                                                        <FormControl fullWidth error={!!rowErr.class_id} sx={textFieldStyles}>
+                                                            <InputLabel>Class</InputLabel>
+                                                            <Select
+                                                                value={row.class_id || ''}
+                                                                onChange={(e) => handleEnrollmentRowChange(rowIdx, 'class_id', e.target.value)}
+                                                                label="Class"
+                                                                disabled={!row.subject}
+                                                                MenuProps={selectMenuProps}
+                                                            >
+                                                                {rowClasses.length > 0 ? (
+                                                                    rowClasses.map((cls) => {
+                                                                        const alreadyPicked = pickedInOtherRows.has(String(cls.class_id));
+                                                                        return (
+                                                                            <MenuItem
+                                                                                key={cls.class_id}
+                                                                                value={cls.class_id}
+                                                                                disabled={alreadyPicked}
+                                                                            >
+                                                                                {cls.class_name || `${cls.subject} - ${cls.al_year}`}
+                                                                                {cls.class_fees ? ` — LKR ${Number(cls.class_fees).toLocaleString()}` : ''}
+                                                                                {alreadyPicked ? ' (Already added)' : ''}
+                                                                            </MenuItem>
+                                                                        );
+                                                                    })
+                                                                ) : (
+                                                                    <MenuItem disabled>
+                                                                        {row.subject
+                                                                            ? `No ${row.subject} classes available${row.teacher_name ? ` for ${row.teacher_name}` : ''}`
+                                                                            : 'Select a subject first'}
+                                                                    </MenuItem>
+                                                                )}
+                                                            </Select>
+                                                            {rowErr.class_id && <FormHelperText>{rowErr.class_id}</FormHelperText>}
+                                                        </FormControl>
+                                                    </Box>
+                                                </Box>
+                                            );
+                                        })}
+                                    </Box>
+
+                                    {selectedEnrollmentSummary.count > 0 && (
+                                        <Box
+                                            sx={{
+                                                mt: 2,
+                                                pt: 1.5,
+                                                borderTop: `1px dashed ${darkMode ? 'rgba(148, 163, 184, 0.25)' : '#CBD5E1'}`,
+                                                display: 'flex',
+                                                alignItems: 'center',
+                                                justifyContent: 'space-between',
+                                                flexWrap: 'wrap',
+                                                gap: 1,
+                                            }}
+                                        >
+                                            <Box sx={{ display: 'flex', flexWrap: 'wrap', gap: 0.75 }}>
+                                                {selectedEnrollmentSummary.classes.map((cls) => (
+                                                    <Chip
+                                                        key={cls.class_id}
+                                                        size="small"
+                                                        label={`${cls.class_name || cls.subject} (${cls.teacher_name || 'Teacher'})`}
+                                                        sx={{
+                                                            fontWeight: 600,
+                                                            bgcolor: darkMode ? 'rgba(56, 189, 248, 0.16)' : '#EEF2FF',
+                                                            color: darkMode ? '#BAE6FD' : '#3730A3',
+                                                        }}
+                                                    />
+                                                ))}
+                                            </Box>
+                                            <Typography variant="caption" sx={{ fontWeight: 700, color: darkMode ? '#34D399' : '#059669' }}>
+                                                Total Monthly Fees: LKR {selectedEnrollmentSummary.totalFees.toLocaleString()}
+                                            </Typography>
+                                        </Box>
                                     )}
-                                </FormControl>
-                                <FormControl fullWidth error={!!errors.class_id} sx={textFieldStyles}>
-                                    <InputLabel>Class</InputLabel>
-                                    <Select
-                                        name="class_id"
-                                        value={formData.class_id}
-                                        onChange={handleFormChange}
-                                        label="Class"
-                                        disabled={!formData.subjects}
-                                        MenuProps={selectMenuProps}
-                                    >
-                                        {filteredClasses.length > 0 ? (
-                                            filteredClasses.map((cls) => (
-                                                <MenuItem key={cls.class_id} value={cls.class_id}>
-                                                    {cls.class_name || `${cls.subject} - ${cls.al_year}`}
-                                                    {cls.class_fees ? ` — LKR ${Number(cls.class_fees).toLocaleString()}` : ''}
-                                                </MenuItem>
-                                            ))
-                                        ) : (
-                                            <MenuItem disabled>
-                                                {formData.subjects
-                                                    ? `No ${formData.subjects} classes available${formData.teacher_name ? ` for ${formData.teacher_name}` : ''}`
-                                                    : 'Select a subject first'}
-                                            </MenuItem>
-                                        )}
-                                    </Select>
-                                    {errors.class_id && (
-                                        <FormHelperText>{errors.class_id}</FormHelperText>
-                                    )}
-                                </FormControl>
+                                </Box>
                             </Box>
                         </Box>
 
@@ -2475,15 +2867,15 @@ const Students = () => {
                                                     variant={active ? 'contained' : 'outlined'}
                                                     startIcon={opt.icon}
                                                     onClick={() => {
-                                                        const matchedCls = classes.find(
-                                                            (c) => String(c.class_id) === String(formData.class_id)
-                                                        );
+                                                        const defaultAmt = selectedEnrollmentSummary.totalFees > 0
+                                                            ? String(selectedEnrollmentSummary.totalFees)
+                                                            : '';
                                                         setRegPayment((prev) => ({
                                                             ...prev,
                                                             mode: opt.value,
                                                             amount:
-                                                                opt.value === 'pay_now' && !prev.amount && matchedCls?.class_fees
-                                                                    ? String(matchedCls.class_fees)
+                                                                opt.value === 'pay_now' && (!prev.amount || Number(prev.amount) <= 0) && defaultAmt
+                                                                    ? defaultAmt
                                                                     : prev.amount,
                                                         }));
                                                         setRegPaymentError('');
