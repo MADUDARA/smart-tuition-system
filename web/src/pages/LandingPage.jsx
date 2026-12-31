@@ -993,7 +993,9 @@ const LandingPage = () => {
                                         textTransform: 'none',
                                         boxShadow: '0 10px 28px rgba(0, 0, 0, 0.22)',
                                         '&:hover': {
-                                            backgroundColor: 'var(--org-primary-soft, #EEF2FF)',
+                                            backgroundColor: '#EEF2FF',
+                                            color: '#0F172A',
+                                            boxShadow: '0 14px 32px rgba(0, 0, 0, 0.28)',
                                             transform: 'translateY(-2px)',
                                         },
                                         transition: 'all 0.2s ease',
@@ -2333,7 +2335,11 @@ const LandingPage = () => {
                                     borderRadius: 3,
                                     fontWeight: 700,
                                     textTransform: 'none',
-                                    '&:hover': { backgroundColor: 'var(--org-primary-soft, #EEF2FF)' },
+                                    '&:hover': {
+                                        backgroundColor: '#EEF2FF',
+                                        color: '#0F172A',
+                                        transform: 'translateY(-2px)',
+                                    },
                                 }}
                             >
                                 Student Login
