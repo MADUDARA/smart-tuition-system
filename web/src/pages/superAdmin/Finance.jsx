@@ -75,8 +75,7 @@ const getUserRole = () => {
     return localStorage.getItem('role') || 'superAdmin';
 };
 
-const StatCard = ({ title, value, icon: Icon, color }) => {
-    const theme = useTheme();
+const StatCard = ({ title, value, subtitle, icon: Icon, color }) => {
     const { darkMode } = useThemeContext();
 
     return (
@@ -86,6 +85,7 @@ const StatCard = ({ title, value, icon: Icon, color }) => {
                 p: 3,
                 display: 'flex',
                 flexDirection: 'column',
+                height: '100%',
                 backgroundColor: darkMode ? '#1E293B' : '#ffffff',
                 transition: 'all 0.3s ease',
                 '&:hover': {
@@ -104,6 +104,7 @@ const StatCard = ({ title, value, icon: Icon, color }) => {
                 gutterBottom
                 sx={{
                     color: darkMode ? '#fff' : '#2c3e50',
+                    fontWeight: 700,
                 }}
             >
                 {value}
@@ -112,10 +113,22 @@ const StatCard = ({ title, value, icon: Icon, color }) => {
                 variant="body1"
                 sx={{
                     color: darkMode ? '#b0b0b0' : 'text.secondary',
+                    fontWeight: 600,
                 }}
             >
                 {title}
             </Typography>
+            {subtitle && (
+                <Typography
+                    variant="caption"
+                    sx={{
+                        color: darkMode ? '#94a3b8' : '#64748b',
+                        mt: 0.75,
+                    }}
+                >
+                    {subtitle}
+                </Typography>
+            )}
         </Paper>
     );
 };
@@ -126,6 +139,7 @@ const Finance = () => {
     const theme = useTheme();
     const { darkMode } = useThemeContext();
     const [transactions, setTransactions] = useState([]);
+    const [instituteRevenueData, setInstituteRevenueData] = useState(null);
     const [categories, setCategories] = useState([]);
     const [summary, setSummary] = useState(null);
     const [loading, setLoading] = useState(true);
@@ -302,14 +316,32 @@ const Finance = () => {
                 return;
             }
 
-            const response = await axios.get('/api/financial/transactions');
-            
-            console.log('Database transactions response:', response.data);
+            const [txResponse, instResponse] = await Promise.all([
+                axios.get('/api/financial/transactions'),
+                axios.get('/api/financial/institute-revenue').catch((err) => {
+                    console.warn('Could not load institute revenue breakdown:', err.message);
+                    return null;
+                }),
+            ]);
+
+            const instData = instResponse?.data?.success ? instResponse.data : null;
+            if (instData) {
+                setInstituteRevenueData(instData);
+            }
             
             // Transform database transactions to match the format
-            const dbTransactions = response.data.map(tx => ({
+            const dbTransactions = (Array.isArray(txResponse.data) ? txResponse.data : []).map(tx => ({
                 id: tx.id,
                 amount: parseFloat(tx.amount),
+                gross_amount: tx.gross_amount !== undefined ? parseFloat(tx.gross_amount) : parseFloat(tx.amount),
+                institute_share_amount:
+                    tx.institute_share_amount !== undefined ? parseFloat(tx.institute_share_amount) : null,
+                institute_share_type: tx.institute_share_type || null,
+                institute_share_percentage:
+                    tx.institute_share_percentage !== undefined ? parseFloat(tx.institute_share_percentage) : null,
+                monthly_rental: tx.monthly_rental !== undefined ? parseFloat(tx.monthly_rental) : 0,
+                teacher_payout_amount:
+                    tx.teacher_payout_amount !== undefined ? parseFloat(tx.teacher_payout_amount) : null,
                 description: tx.description,
                 transaction_type: tx.transaction_type,
                 payment_method: tx.payment_method,
@@ -323,19 +355,16 @@ const Finance = () => {
                 student_id: tx.student_id,
                 class_id: tx.class_id,
                 transaction_id: tx.transaction_id,
-                class_name: tx.class?.name, // Added for enhanced display
-                teacher_name: tx.class?.teacher?.name, // Added for enhanced display
-                student_name: tx.student?.name, // Added for enhanced display
-                student_email: tx.student?.email // Added for enhanced display
+                class_name: tx.class_name || tx.class?.class_name || tx.class?.name,
+                teacher_name: tx.teacher_name || tx.class?.teacher?.name,
+                student_name: tx.student_name || tx.student?.name,
+                student_email: tx.student_email || tx.student?.email
             }));
 
-            console.log('Transformed database transactions:', dbTransactions);
-
-            // Replace all transactions with database transactions (since we removed Plaid)
             setTransactions(dbTransactions);
 
-            // Update summary with new transactions
-            updateSummary(dbTransactions);
+            // Update summary using Institute Share revenue
+            updateSummary(dbTransactions, instData);
 
             console.log('Database transactions fetched:', dbTransactions.length);
         } catch (error) {
@@ -371,13 +400,30 @@ const Finance = () => {
         }
     };
 
-    const updateSummary = (newTransactions) => {
-        console.log('Updating summary with transactions:', newTransactions.length);
-        
-        const totalRevenue = newTransactions
+    const updateSummary = (newTransactions, instDataOverride = undefined) => {
+        const instData = instDataOverride !== undefined ? instDataOverride : instituteRevenueData;
+        const fallbackInstituteRevenue = newTransactions
             .filter(tx => tx.transaction_type === 'revenue' || tx.source === 'student_payment')
-            .reduce((sum, tx) => sum + (tx.amount || 0), 0);
-        
+            .reduce((sum, tx) => {
+                const shareVal =
+                    tx.institute_share_amount !== null && tx.institute_share_amount !== undefined
+                        ? tx.institute_share_amount
+                        : (tx.amount || 0);
+                return sum + shareVal;
+            }, 0);
+
+        const grossStudentFees =
+            instData?.summary?.grossStudentFees !== undefined
+                ? instData.summary.grossStudentFees
+                : newTransactions
+                      .filter(tx => tx.transaction_type === 'revenue' || tx.source === 'student_payment')
+                      .reduce((sum, tx) => sum + (tx.amount || 0), 0);
+
+        const totalRevenue =
+            instData?.summary?.totalInstituteRevenue !== undefined
+                ? instData.summary.totalInstituteRevenue
+                : fallbackInstituteRevenue;
+
         const totalExpenses = newTransactions
             .filter(tx => tx.transaction_type === 'expense')
             .reduce((sum, tx) => sum + (tx.amount || 0), 0);
@@ -386,13 +432,17 @@ const Finance = () => {
 
         const newSummary = {
             totalRevenue,
+            grossStudentFees,
+            ownerShareTotal: instData?.summary?.ownerShareTotal || 0,
+            percentageShareTotal: instData?.summary?.percentageShareTotal || 0,
+            rentalShareTotal: instData?.summary?.rentalShareTotal || 0,
+            totalTeacherPayout: instData?.summary?.totalTeacherPayout || Math.max(0, grossStudentFees - totalRevenue),
             totalExpenses,
             netIncome,
             pendingPayments: newTransactions.filter(tx => tx.status === 'pending').length,
-            totalBalance: totalRevenue // This represents the total balance from student payments
+            totalBalance: netIncome
         };
 
-        console.log('New summary:', newSummary);
         setSummary(newSummary);
     };
 
@@ -854,31 +904,123 @@ const Finance = () => {
 
             {/* Stats Cards */}
             <Grid container spacing={3} sx={{ mb: { xs: 2, sm: 3, md: 4 } }}>
-                <Grid item xs={12} md={4}>
+                <Grid item xs={12} sm={6} md={3}>
                     <StatCard
-                        title="Total Revenue"
+                        title="Super Admin Revenue (Institute Share)"
                         value={`LKR ${Number(totalRevenue).toLocaleString()}`}
+                        subtitle={`${summary?.ownerShareTotal > 0 ? `Owner 100%: LKR ${Number(summary.ownerShareTotal).toLocaleString()} • ` : ''}% Share: LKR ${Number(summary?.percentageShareTotal || 0).toLocaleString()} • Rental: LKR ${Number(summary?.rentalShareTotal || 0).toLocaleString()}`}
                         icon={TrendingUpIcon}
                         color="#4caf50"
                     />
                 </Grid>
-                <Grid item xs={12} md={4}>
+                <Grid item xs={12} sm={6} md={3}>
+                    <StatCard
+                        title="Gross Student Fees Collected"
+                        value={`LKR ${Number(summary?.grossStudentFees || 0).toLocaleString()}`}
+                        subtitle={`Teachers' Net Payout: LKR ${Number(summary?.totalTeacherPayout || 0).toLocaleString()}`}
+                        icon={PeopleIcon}
+                        color="#6366f1"
+                    />
+                </Grid>
+                <Grid item xs={12} sm={6} md={3}>
                     <StatCard
                         title="Total Expenses"
                         value={`LKR ${Number(totalExpenses).toLocaleString()}`}
+                        subtitle="Recorded institute expenses"
                         icon={PaymentIcon}
                         color="#f44336"
                     />
                 </Grid>
-                <Grid item xs={12} md={4}>
+                <Grid item xs={12} sm={6} md={3}>
                     <StatCard
-                        title="Net Balance"
-                        value={`LKR ${Number(summary?.totalBalance || 0).toLocaleString()}`}
+                        title="Net Institute Balance"
+                        value={`LKR ${Number(summary?.netIncome || 0).toLocaleString()}`}
+                        subtitle="Institute Share minus Expenses"
                         icon={AccountBalanceIcon}
-                        color={summary?.totalBalance >= 0 ? "#4caf50" : "#f44336"}
+                        color={(summary?.netIncome || 0) >= 0 ? "#4caf50" : "#f44336"}
                     />
                 </Grid>
             </Grid>
+
+            {/* Teacher Institute Share Breakdown */}
+            {instituteRevenueData?.teacherBreakdown?.length > 0 && (
+                <Paper elevation={2} sx={{ mb: 4, p: 3, background: darkMode ? '#181c24' : '#ffffff' }}>
+                    <Box sx={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 1, mb: 2 }}>
+                        <Box>
+                            <Typography variant="h6" sx={{ fontWeight: 600, color: darkMode ? '#fff' : '#2c3e50' }}>
+                                Teacher Institute Share Breakdown
+                            </Typography>
+                            <Typography variant="caption" sx={{ color: darkMode ? '#94a3b8' : '#64748b' }}>
+                                Super Admin revenue is calculated from each teacher&apos;s configured share type (Monthly Revenue % or Monthly Rental)
+                            </Typography>
+                        </Box>
+                    </Box>
+                    <TableContainer sx={{ maxHeight: 340 }}>
+                        <Table size="small" stickyHeader>
+                            <TableHead>
+                                <TableRow>
+                                    <TableCell sx={{ backgroundColor: darkMode ? '#0F172A' : '#F8FAFC', color: darkMode ? '#CBD5E1' : '#334155', fontWeight: 700 }}>Teacher</TableCell>
+                                    <TableCell sx={{ backgroundColor: darkMode ? '#0F172A' : '#F8FAFC', color: darkMode ? '#CBD5E1' : '#334155', fontWeight: 700 }}>Share Type &amp; Terms</TableCell>
+                                    <TableCell align="right" sx={{ backgroundColor: darkMode ? '#0F172A' : '#F8FAFC', color: darkMode ? '#CBD5E1' : '#334155', fontWeight: 700 }}>Gross Student Fees</TableCell>
+                                    <TableCell align="right" sx={{ backgroundColor: darkMode ? '#0F172A' : '#F8FAFC', color: darkMode ? '#CBD5E1' : '#334155', fontWeight: 700 }}>Institute Share (Super Admin)</TableCell>
+                                    <TableCell align="right" sx={{ backgroundColor: darkMode ? '#0F172A' : '#F8FAFC', color: darkMode ? '#CBD5E1' : '#334155', fontWeight: 700 }}>Teacher Net Payout</TableCell>
+                                </TableRow>
+                            </TableHead>
+                            <TableBody>
+                                {instituteRevenueData.teacherBreakdown.map((tr) => {
+                                    const isOwner = tr.institute_share_type === 'owner' || tr.is_super_admin_teacher;
+                                    const termLabel = isOwner
+                                        ? 'Owner / Super Admin (100%)'
+                                        : tr.institute_share_type === 'rental'
+                                            ? `Monthly Rental: LKR ${Number(tr.monthly_rental || 0).toLocaleString()}/mo`
+                                            : tr.institute_share_type === 'both'
+                                                ? `${tr.institute_share_percentage}% + LKR ${Number(tr.monthly_rental || 0).toLocaleString()}/mo`
+                                                : `Monthly Revenue: ${tr.institute_share_percentage}%`;
+                                    return (
+                                        <TableRow key={tr.id}>
+                                            <TableCell sx={{ color: darkMode ? '#F8FAFC' : '#1E293B' }}>
+                                                <Typography variant="body2" sx={{ fontWeight: 600 }}>{tr.name}</Typography>
+                                                <Typography variant="caption" sx={{ color: darkMode ? '#94A3B8' : '#64748B' }}>
+                                                    {tr.id}{tr.subjects ? ` • ${tr.subjects}` : ''}
+                                                </Typography>
+                                            </TableCell>
+                                            <TableCell>
+                                                <Chip
+                                                    size="small"
+                                                    label={termLabel}
+                                                    sx={{
+                                                        fontWeight: 600,
+                                                        fontSize: '0.73rem',
+                                                        backgroundColor: isOwner
+                                                            ? (darkMode ? 'rgba(16, 185, 129, 0.22)' : '#D1FAE5')
+                                                            : tr.institute_share_type === 'rental'
+                                                                ? (darkMode ? 'rgba(13, 148, 136, 0.2)' : '#CCFBF1')
+                                                                : (darkMode ? 'rgba(99, 102, 241, 0.2)' : '#EEF2FF'),
+                                                        color: isOwner
+                                                            ? (darkMode ? '#6EE7B7' : '#065F46')
+                                                            : tr.institute_share_type === 'rental'
+                                                                ? (darkMode ? '#5EEAD4' : '#0F766E')
+                                                                : (darkMode ? '#A5B4FC' : '#4338CA'),
+                                                    }}
+                                                />
+                                            </TableCell>
+                                            <TableCell align="right" sx={{ color: darkMode ? '#E2E8F0' : '#1E293B' }}>
+                                                LKR {Number(tr.grossStudentFees || 0).toLocaleString()}
+                                            </TableCell>
+                                            <TableCell align="right" sx={{ color: '#10B981', fontWeight: 700 }}>
+                                                LKR {Number(tr.instituteShare || 0).toLocaleString()}
+                                            </TableCell>
+                                            <TableCell align="right" sx={{ color: darkMode ? '#CBD5E1' : '#334155', fontWeight: 600 }}>
+                                                {isOwner ? 'LKR 0 (Owner)' : `LKR ${Number(tr.teacherNetPayout || 0).toLocaleString()}`}
+                                            </TableCell>
+                                        </TableRow>
+                                    );
+                                })}
+                            </TableBody>
+                        </Table>
+                    </TableContainer>
+                </Paper>
+            )}
 
             {/* Organization Bank Accounts Section */}
             <Paper elevation={2} sx={{ mb: 4, background: darkMode ? '#181c24' : '#f9f9f9' }}>
@@ -1043,9 +1185,18 @@ const Finance = () => {
                                         </TableCell>
                                         <TableCell sx={{ color: darkMode ? '#fff' : '#2c3e50' }}>{String(transaction.transaction_type || '')}</TableCell>
                                         <TableCell>
-                                            <Typography sx={{ color: transaction.transaction_type === 'revenue' ? (darkMode ? '#4caf50' : 'success.main') : (darkMode ? '#f44336' : 'error.main') }}>
+                                            <Typography sx={{ color: transaction.transaction_type === 'revenue' ? (darkMode ? '#4caf50' : 'success.main') : (darkMode ? '#f44336' : 'error.main'), fontWeight: 600 }}>
                                                 {transaction.transaction_type === 'revenue' ? '+' : '-'} LKR {String(transaction.amount ? parseFloat(transaction.amount).toLocaleString() : '0.00')}
                                             </Typography>
+                                            {transaction.transaction_type === 'revenue' && transaction.institute_share_type && transaction.institute_share_type !== 'direct' && (
+                                                <Typography variant="caption" sx={{ color: darkMode ? '#94A3B8' : '#64748B', display: 'block' }}>
+                                                    {transaction.institute_share_type === 'owner'
+                                                        ? `Owner / Super Admin (100%): LKR ${Number(transaction.institute_share_amount || 0).toLocaleString()}`
+                                                        : transaction.institute_share_type === 'rental'
+                                                            ? `Rental Teacher (LKR ${Number(transaction.monthly_rental || 0).toLocaleString()}/mo)`
+                                                            : `Institute Share (${transaction.institute_share_percentage}%): LKR ${Number(transaction.institute_share_amount || 0).toLocaleString()}`}
+                                                </Typography>
+                                            )}
                                         </TableCell>
                                         <TableCell sx={{ color: darkMode ? '#fff' : '#2c3e50' }}>{String(transaction.account_number || '')}</TableCell>
                                     </TableRow>

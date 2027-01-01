@@ -234,15 +234,18 @@ const startServer = async () => {
     await sequelize.authenticate();
     console.log('Database connection established successfully.');
 
-    // Ensure custom_type_key exists before initDatabase queries User
+    // Ensure custom_type_key and newer optional columns exist before initDatabase queries models
     try {
       await db.sequelize.query('ALTER TABLE users ADD COLUMN IF NOT EXISTS custom_type_key VARCHAR(64);');
       await db.sequelize.query('ALTER TABLE class_materials ADD COLUMN IF NOT EXISTS section_id INTEGER;');
       await db.sequelize.query('ALTER TABLE class_materials ADD COLUMN IF NOT EXISTS topic VARCHAR(255);');
       await db.sequelize.query('ALTER TABLE class_materials ADD COLUMN IF NOT EXISTS material_date DATE;');
       await db.sequelize.query('ALTER TABLE class_materials ADD COLUMN IF NOT EXISTS cover_image VARCHAR(500);');
+      await db.sequelize.query("ALTER TABLE teacher_details ADD COLUMN IF NOT EXISTS institute_share_type VARCHAR(30) DEFAULT 'percentage';");
+      await db.sequelize.query('ALTER TABLE teacher_details ADD COLUMN IF NOT EXISTS institute_share_percentage DECIMAL(5,2) DEFAULT 20;');
+      await db.sequelize.query('ALTER TABLE teacher_details ADD COLUMN IF NOT EXISTS monthly_rental DECIMAL(12,2) DEFAULT 0;');
     } catch (e) {
-      console.warn('Note ensuring users.custom_type_key:', e.message);
+      console.warn('Note ensuring schema columns:', e.message);
     }
 
     // Initialize database

@@ -3,7 +3,7 @@ const router = express.Router();
 const multer = require('multer');
 const path = require('path');
 const fs = require('fs');
-const { registerTeacher, getTeachers, updateTeacher, deleteTeacher } = require('../controllers/teacherController');
+const { registerTeacher, getTeachers, updateTeacher, deleteTeacher, getSuperAdminTeacherProfile, upsertSuperAdminTeacherProfile } = require('../controllers/teacherController');
 const { authenticateToken, authorizeRoles } = require('../middleware/auth');
 
 // Create uploads directory if it doesn't exist
@@ -39,6 +39,10 @@ const upload = multer({
         fileSize: 5 * 1024 * 1024 // 5MB limit
     }
 });
+
+// Super Admin self-teaching profile (uses existing Super Admin account, 100% institute share)
+router.get('/super-admin-profile', authenticateToken, authorizeRoles(['superAdmin']), getSuperAdminTeacherProfile);
+router.put('/super-admin-profile', authenticateToken, authorizeRoles(['superAdmin']), upsertSuperAdminTeacherProfile);
 
 // Teacher management routes: direct Add / Edit / Delete require Super Admin permission.
 // Sub Admins and custom admins submit approval requests via /api/teacher-requests/create.

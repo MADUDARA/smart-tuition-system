@@ -47,6 +47,24 @@ const TeacherDetail = sequelize.define('TeacherDetail', {
     profile_picture: {
         type: DataTypes.STRING(255),
         allowNull: true
+    },
+    institute_share_type: {
+        type: DataTypes.STRING(30),
+        allowNull: false,
+        defaultValue: 'percentage',
+        validate: {
+            isIn: [['percentage', 'rental', 'both', 'owner']]
+        }
+    },
+    institute_share_percentage: {
+        type: DataTypes.DECIMAL(5, 2),
+        allowNull: false,
+        defaultValue: 20
+    },
+    monthly_rental: {
+        type: DataTypes.DECIMAL(12, 2),
+        allowNull: false,
+        defaultValue: 0
     }
 }, {
     tableName: 'teacher_details',

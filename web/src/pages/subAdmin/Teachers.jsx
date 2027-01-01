@@ -69,6 +69,9 @@ const Teachers = () => {
     qualification: '',
     experience: 0,
     description: '',
+    institute_share_type: 'percentage',
+    institute_share_percentage: 20,
+    monthly_rental: 0,
     profileImage: null,
   });
   const [formErrors, setFormErrors] = useState({});
@@ -221,6 +224,15 @@ const Teachers = () => {
         qualification: teacher.qualification || '',
         experience: teacher.experience || 0,
         description: teacher.description || '',
+        institute_share_type: teacher.institute_share_type || 'percentage',
+        institute_share_percentage:
+          teacher.institute_share_percentage !== undefined && teacher.institute_share_percentage !== null
+            ? Number(teacher.institute_share_percentage)
+            : 20,
+        monthly_rental:
+          teacher.monthly_rental !== undefined && teacher.monthly_rental !== null
+            ? Number(teacher.monthly_rental)
+            : 0,
         profileImage: null,
       });
       setImagePreview(teacher.profile_picture || null);
@@ -235,6 +247,9 @@ const Teachers = () => {
         qualification: '',
         experience: 0,
         description: '',
+        institute_share_type: 'percentage',
+        institute_share_percentage: 20,
+        monthly_rental: 0,
         profileImage: null,
       });
       setImagePreview(null);
@@ -255,6 +270,9 @@ const Teachers = () => {
       qualification: '',
       experience: 0,
       description: '',
+      institute_share_type: 'percentage',
+      institute_share_percentage: 20,
+      monthly_rental: 0,
       profileImage: null,
     });
     setImagePreview(null);
@@ -281,6 +299,19 @@ const Teachers = () => {
     }
     if (!String(form.qualification || '').trim()) {
       errs.qualification = 'Qualification is required';
+    }
+    const shareType = form.institute_share_type || 'percentage';
+    if (shareType === 'percentage' || shareType === 'both') {
+      const pct = Number(form.institute_share_percentage);
+      if (Number.isNaN(pct) || pct < 0 || pct > 100) {
+        errs.institute_share_percentage = 'Institute share must be between 0% and 100%';
+      }
+    }
+    if (shareType === 'rental' || shareType === 'both') {
+      const rentalAmt = Number(form.monthly_rental);
+      if (Number.isNaN(rentalAmt) || rentalAmt <= 0) {
+        errs.monthly_rental = 'Please enter a valid monthly rental amount greater than 0';
+      }
     }
     setFormErrors(errs);
     if (Object.keys(errs).length > 0) {
@@ -563,6 +594,94 @@ const Teachers = () => {
                 },
               }}
             />
+
+            {/* Institute Share Terms */}
+            <Box
+              sx={{
+                p: 2,
+                borderRadius: '12px',
+                backgroundColor: darkMode ? 'rgba(99, 102, 241, 0.08)' : '#F8FAFC',
+                border: `1px solid ${darkMode ? 'rgba(129, 140, 248, 0.28)' : '#CBD5E1'}`,
+                display: 'flex',
+                flexDirection: 'column',
+                gap: 2,
+              }}
+            >
+              <Typography variant="subtitle2" sx={{ fontWeight: 700, color: darkMode ? '#E2E8F0' : '#0F172A' }}>
+                Institute Share Terms
+              </Typography>
+              <FormControl fullWidth required>
+                <InputLabel sx={{ color: darkMode ? '#b0b0b0' : '#546e7a' }}>Institute Share Type</InputLabel>
+                <Select
+                  value={form.institute_share_type || 'percentage'}
+                  label="Institute Share Type *"
+                  onChange={(e) => {
+                    const nextType = e.target.value;
+                    setForm((prev) => ({
+                      ...prev,
+                      institute_share_type: nextType,
+                      institute_share_percentage: nextType === 'owner' ? 100 : nextType === 'rental' ? 0 : (Number(prev.institute_share_percentage) || 20),
+                      monthly_rental: nextType === 'owner' || nextType === 'percentage' ? 0 : (Number(prev.monthly_rental) || 0),
+                    }));
+                    setFormErrors((prev) => ({ ...prev, institute_share_percentage: '', monthly_rental: '' }));
+                  }}
+                  sx={{ '& .MuiSelect-select': { color: darkMode ? '#ffffff' : '#2c3e50' } }}
+                >
+                  <MenuItem value="percentage">Monthly Revenue (%) — Percentage of Student Fees</MenuItem>
+                  <MenuItem value="rental">Monthly Rental — Fixed Monthly Amount (LKR)</MenuItem>
+                  <MenuItem value="both">Monthly Revenue (%) + Monthly Rental</MenuItem>
+                  <MenuItem value="owner">Institute Owner / Super Admin — 100% Institute Revenue</MenuItem>
+                </Select>
+              </FormControl>
+              {form.institute_share_type === 'owner' && (
+                <Alert severity="info" sx={{ borderRadius: '10px', py: 0.5 }}>
+                  100% of student fees from this owner / Super Admin teacher&apos;s classes go directly to Institute Revenue.
+                </Alert>
+              )}
+              {(form.institute_share_type === 'percentage' || form.institute_share_type === 'both') && (
+                <TextField
+                  fullWidth
+                  required
+                  label="Institute Share (%)"
+                  type="number"
+                  value={form.institute_share_percentage}
+                  onChange={(e) => {
+                    const raw = e.target.value;
+                    setForm((prev) => ({ ...prev, institute_share_percentage: raw === '' ? '' : Number(raw) }));
+                    if (formErrors.institute_share_percentage) setFormErrors((prev) => ({ ...prev, institute_share_percentage: '' }));
+                  }}
+                  inputProps={{ min: 0, max: 100, step: 0.5 }}
+                  error={!!formErrors.institute_share_percentage}
+                  helperText={formErrors.institute_share_percentage || `Institute takes ${Number(form.institute_share_percentage) || 0}% of student fees`}
+                  sx={{
+                    '& .MuiInputBase-input': { color: darkMode ? '#ffffff' : '#2c3e50' },
+                    '& .MuiInputLabel-root': { color: darkMode ? '#b0b0b0' : '#546e7a' },
+                  }}
+                />
+              )}
+              {(form.institute_share_type === 'rental' || form.institute_share_type === 'both') && (
+                <TextField
+                  fullWidth
+                  required
+                  label="Monthly Rental (LKR)"
+                  type="number"
+                  value={form.monthly_rental}
+                  onChange={(e) => {
+                    const raw = e.target.value;
+                    setForm((prev) => ({ ...prev, monthly_rental: raw === '' ? '' : Number(raw) }));
+                    if (formErrors.monthly_rental) setFormErrors((prev) => ({ ...prev, monthly_rental: '' }));
+                  }}
+                  inputProps={{ min: 0, step: 500 }}
+                  error={!!formErrors.monthly_rental}
+                  helperText={formErrors.monthly_rental || `Fixed LKR ${(Number(form.monthly_rental) || 0).toLocaleString()} / month`}
+                  sx={{
+                    '& .MuiInputBase-input': { color: darkMode ? '#ffffff' : '#2c3e50' },
+                    '& .MuiInputLabel-root': { color: darkMode ? '#b0b0b0' : '#546e7a' },
+                  }}
+                />
+              )}
+            </Box>
+
             <TextField
               fullWidth
               label="Description"
@@ -655,6 +774,17 @@ const Teachers = () => {
         qualification: form.qualification,
         experience: form.experience,
         description: form.description || '',
+        institute_share_type: form.institute_share_type || 'percentage',
+        institute_share_percentage:
+          form.institute_share_type === 'owner'
+            ? 100
+            : form.institute_share_type === 'rental'
+              ? 0
+              : (Number(form.institute_share_percentage) || 0),
+        monthly_rental:
+          form.institute_share_type === 'owner' || form.institute_share_type === 'percentage'
+            ? 0
+            : (Number(form.monthly_rental) || 0),
         profile_picture: form.profileImage ? form.profileImage.name : null
       };
 

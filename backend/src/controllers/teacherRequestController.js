@@ -369,6 +369,11 @@ const approveTeacherRequest = async (req, res) => {
                 { transaction }
             );
 
+            const shareType = ['percentage', 'rental', 'both', 'owner'].includes(String(data.institute_share_type || '').toLowerCase())
+                ? String(data.institute_share_type).toLowerCase()
+                : 'percentage';
+            const parsedPct = parseFloat(data.institute_share_percentage);
+            const parsedRental = parseFloat(data.monthly_rental);
             await TeacherDetail.create(
                 {
                     user_id: newUser.id,
@@ -379,6 +384,17 @@ const approveTeacherRequest = async (req, res) => {
                     description: data.description || '',
                     status: 'active',
                     profile_picture: data.profile_picture || null,
+                    institute_share_type: shareType,
+                    institute_share_percentage:
+                        shareType === 'owner'
+                            ? 100
+                            : shareType === 'rental'
+                                ? 0
+                                : (Number.isFinite(parsedPct) ? Math.min(100, Math.max(0, parsedPct)) : 20),
+                    monthly_rental:
+                        shareType === 'owner' || shareType === 'percentage'
+                            ? 0
+                            : (Number.isFinite(parsedRental) ? Math.max(0, parsedRental) : 0),
                 },
                 { transaction }
             );
@@ -405,6 +421,25 @@ const approveTeacherRequest = async (req, res) => {
 
             const detail = await TeacherDetail.findOne({ where: { user_id: user.id }, transaction });
             if (detail) {
+                const shareUpdates = {};
+                if (data.institute_share_type !== undefined || data.institute_share_percentage !== undefined || data.monthly_rental !== undefined) {
+                    const shareType = ['percentage', 'rental', 'both', 'owner'].includes(String(data.institute_share_type ?? detail.institute_share_type ?? 'percentage').toLowerCase())
+                        ? String(data.institute_share_type ?? detail.institute_share_type ?? 'percentage').toLowerCase()
+                        : 'percentage';
+                    const parsedPct = parseFloat(data.institute_share_percentage ?? detail.institute_share_percentage ?? 20);
+                    const parsedRental = parseFloat(data.monthly_rental ?? detail.monthly_rental ?? 0);
+                    shareUpdates.institute_share_type = shareType;
+                    shareUpdates.institute_share_percentage =
+                        shareType === 'owner'
+                            ? 100
+                            : shareType === 'rental'
+                                ? 0
+                                : (Number.isFinite(parsedPct) ? Math.min(100, Math.max(0, parsedPct)) : 20);
+                    shareUpdates.monthly_rental =
+                        shareType === 'owner' || shareType === 'percentage'
+                            ? 0
+                            : (Number.isFinite(parsedRental) ? Math.max(0, parsedRental) : 0);
+                }
                 await detail.update(
                     {
                         ...(data.address !== undefined ? { address: data.address } : {}),
@@ -412,6 +447,7 @@ const approveTeacherRequest = async (req, res) => {
                         ...(data.qualification !== undefined ? { qualification: data.qualification } : {}),
                         ...(data.experience !== undefined ? { experience: parseInt(data.experience, 10) || 0 } : {}),
                         ...(data.description !== undefined ? { description: data.description } : {}),
+                        ...shareUpdates,
                     },
                     { transaction }
                 );

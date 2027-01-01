@@ -2,6 +2,7 @@ const express = require('express');
 const router = express.Router();
 const { authenticateToken } = require('../middleware/auth');
 const { User, StudentDetail, TeacherDetail, SubAdminDetail, TeacherAdminDetail, sequelize } = require('../models');
+const { fetchLiveInstituteRevenue } = require('../services/instituteRevenueService');
 
 // Public live aggregate statistics for the Landing Page (no PII exposed)
 router.get('/public', async (req, res) => {
@@ -15,7 +16,8 @@ router.get('/public', async (req, res) => {
                 (SELECT COUNT(DISTINCT u.id)::int
                  FROM users u
                  INNER JOIN teacher_details td ON td.user_id = u.id
-                 WHERE u.role = 'teacher' AND COALESCE(u.status, 'active') = 'active') AS expert_teachers,
+                 WHERE (u.role = 'teacher' OR (u.role = 'superAdmin' AND COALESCE(td.status, 'active') = 'active'))
+                   AND COALESCE(u.status, 'active') = 'active') AS expert_teachers,
                 (SELECT COUNT(*)::int
                  FROM classes
                  WHERE COALESCE(status, 'active') = 'active') AS active_classes,
@@ -68,21 +70,17 @@ router.get('/students/total', authenticateToken, async (req, res) => {
     }
 });
 
-// Get total teachers count (matching Teachers page)
+// Get total teachers count (matching Teachers page, including active Super Admin teacher profile)
 router.get('/teachers/total', authenticateToken, async (req, res) => {
     try {
-        const total = await User.count({
-            where: {
-                role: 'teacher'
-            },
-            include: [{
-                model: TeacherDetail,
-                as: 'teacherDetail',
-                required: true
-            }],
-            distinct: true
-        });
-        res.json({ total });
+        const [rows] = await sequelize.query(`
+            SELECT COUNT(DISTINCT u.id)::int AS total
+            FROM users u
+            INNER JOIN teacher_details td ON td.user_id = u.id
+            WHERE u.role = 'teacher'
+               OR (u.role = 'superAdmin' AND COALESCE(td.status, 'active') = 'active')
+        `);
+        res.json({ total: Number(rows?.[0]?.total || 0) });
     } catch (error) {
         console.error('Error getting total teachers:', error);
         res.status(500).json({ message: 'Error getting total teachers count' });
@@ -131,7 +129,7 @@ router.get('/teachers-admins/total', authenticateToken, async (req, res) => {
     }
 });
 
-// Get live monthly revenue aggregated from real database payments
+// Get live monthly Super Admin revenue (sum of all teachers' institute shares: percentage + monthly rental)
 router.get('/revenue/monthly', authenticateToken, async (req, res) => {
     try {
         if (!['superAdmin', 'subAdmin'].includes(req.user?.role)) {
@@ -139,87 +137,13 @@ router.get('/revenue/monthly', authenticateToken, async (req, res) => {
         }
 
         const monthsParam = Math.min(Math.max(parseInt(req.query.months, 10) || 6, 1), 24);
-
-        const [rows] = await sequelize.query(`
-            WITH all_revenue AS (
-                SELECT
-                    COALESCE(date, created_at) AS tx_date,
-                    CAST(amount AS NUMERIC) AS amount
-                FROM financial_transactions
-                WHERE transaction_type = 'revenue'
-                  AND status = 'completed'
-                  AND amount IS NOT NULL
-                  AND amount > 0
-                UNION ALL
-                SELECT
-                    COALESCE(payment_date, approved_at, created_at) AS tx_date,
-                    CAST(amount AS NUMERIC) AS amount
-                FROM payment_requests
-                WHERE status = 'approved'
-                  AND amount IS NOT NULL
-                  AND amount > 0
-            )
-            SELECT
-                TO_CHAR(DATE_TRUNC('month', tx_date), 'YYYY-MM') AS month_key,
-                COUNT(*)::INTEGER AS tx_count,
-                COALESCE(SUM(amount), 0)::FLOAT AS total_revenue
-            FROM all_revenue
-            WHERE tx_date IS NOT NULL
-            GROUP BY DATE_TRUNC('month', tx_date)
-            ORDER BY DATE_TRUNC('month', tx_date) ASC
-        `);
-
-        const byMonthKey = new Map();
-        let totalRevenue = 0;
-        let transactionCount = 0;
-
-        for (const row of rows) {
-            const rev = Number(row.total_revenue || 0);
-            const cnt = Number(row.tx_count || 0);
-            byMonthKey.set(row.month_key, { revenue: rev, count: cnt });
-            totalRevenue += rev;
-            transactionCount += cnt;
-        }
-
-        const now = new Date();
-        const currentMonthKey = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}`;
-        const monthFormatter = new Intl.DateTimeFormat('en-US', { month: 'short', year: 'numeric' });
-
-        // Build a continuous range of the last N months ending at the current month
-        const monthKeys = new Set();
-        for (let i = monthsParam - 1; i >= 0; i--) {
-            const d = new Date(now.getFullYear(), now.getMonth() - i, 1);
-            const key = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`;
-            monthKeys.add(key);
-        }
-        // Also include any months with actual revenue outside the default window
-        for (const key of byMonthKey.keys()) {
-            monthKeys.add(key);
-        }
-
-        const sortedKeys = Array.from(monthKeys).sort();
-        const monthly = sortedKeys.map((key) => {
-            const [yearStr, monthStr] = key.split('-');
-            const labelDate = new Date(Number(yearStr), Number(monthStr) - 1, 1);
-            const entry = byMonthKey.get(key) || { revenue: 0, count: 0 };
-            return {
-                monthKey: key,
-                month: monthFormatter.format(labelDate),
-                revenue: Math.round(entry.revenue * 100) / 100,
-                count: entry.count,
-            };
-        });
-
-        const currentMonthRevenue = byMonthKey.get(currentMonthKey)?.revenue || 0;
+        const result = await fetchLiveInstituteRevenue({ months: monthsParam });
 
         res.json({
             success: true,
-            monthly,
-            summary: {
-                totalRevenue: Math.round(totalRevenue * 100) / 100,
-                currentMonthRevenue: Math.round(currentMonthRevenue * 100) / 100,
-                transactionCount,
-            },
+            monthly: result.monthly,
+            summary: result.summary,
+            teacherBreakdown: result.teacherBreakdown,
         });
     } catch (error) {
         console.error('Error getting monthly revenue:', error);

@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useMemo } from 'react';
+import React, { useState, useEffect, useMemo, useCallback } from 'react';
 import {
   Box,
   Typography,
@@ -40,8 +40,9 @@ import dayjs from 'dayjs';
 import { useTheme as useThemeContext } from '../../context/ThemeContext';
 import { useLanguage } from '../../context/LanguageContext';
 import { useOrganization } from '../../context/OrganizationContext';
+import { getBackendUrl } from '../../utils/networkConfig';
 
-const API_BASE_URL = 'http://localhost:5000';
+const API_BASE_URL = getBackendUrl();
 
 const pdfStyles = StyleSheet.create({
   page: { padding: 36, fontFamily: 'Helvetica', fontSize: 10, color: '#0F172A' },
@@ -118,15 +119,19 @@ const FinancialReportPDF = ({ transactions, scope, year, summary, orgName = 'Gen
 
       <View style={pdfStyles.summaryRow}>
         <View style={pdfStyles.summaryBox}>
-          <Text style={pdfStyles.summaryLabel}>Total Revenue</Text>
+          <Text style={pdfStyles.summaryLabel}>Institute Share Revenue</Text>
           <Text style={pdfStyles.summaryValue}>{currency} {summary.revenue.toLocaleString()}</Text>
+        </View>
+        <View style={pdfStyles.summaryBox}>
+          <Text style={pdfStyles.summaryLabel}>Gross Student Fees</Text>
+          <Text style={pdfStyles.summaryValue}>{currency} {(summary.grossFees ?? summary.revenue).toLocaleString()}</Text>
         </View>
         <View style={pdfStyles.summaryBox}>
           <Text style={pdfStyles.summaryLabel}>Total Expenses</Text>
           <Text style={pdfStyles.summaryValue}>{currency} {summary.expenses.toLocaleString()}</Text>
         </View>
         <View style={pdfStyles.summaryBox}>
-          <Text style={pdfStyles.summaryLabel}>Net Balance</Text>
+          <Text style={pdfStyles.summaryLabel}>Net Institute Balance</Text>
           <Text style={pdfStyles.summaryValue}>{currency} {summary.net.toLocaleString()}</Text>
         </View>
       </View>
@@ -309,12 +314,23 @@ const TeacherAgreementPDF = ({ data, orgName = 'Genesis', orgTagline = 'Smart Tu
     teacherId,
     date,
     subject,
+    shareType = 'percentage',
     rental,
     percentage,
     totalRevenue,
     amountToOwner,
+    totalInstituteShare = amountToOwner + Number(rental || 0),
     teacherPayout,
   } = data;
+
+  const shareTypeLabel =
+    shareType === 'owner'
+      ? 'Institute Owner / Super Admin (100% Institute Revenue)'
+      : shareType === 'rental'
+        ? `Fixed Monthly Rental (${currency} ${Number(rental || 0).toLocaleString()}/month)`
+        : shareType === 'both'
+          ? `${percentage}% Revenue Share + ${currency} ${Number(rental || 0).toLocaleString()}/month Rental`
+          : `${percentage}% of Monthly Student Fee Revenue`;
 
   return (
     <Document>
@@ -332,12 +348,12 @@ const TeacherAgreementPDF = ({ data, orgName = 'Genesis', orgTagline = 'Smart Tu
         <Text style={pdfStyles.sectionTitle}>1. Agreement Details</Text>
         <View style={pdfStyles.summaryRow}>
           <View style={pdfStyles.summaryBox}>
-            <Text style={pdfStyles.summaryLabel}>Monthly Revenue</Text>
+            <Text style={pdfStyles.summaryLabel}>Monthly Student Fees</Text>
             <Text style={pdfStyles.summaryValue}>{currency} {totalRevenue.toLocaleString()}</Text>
           </View>
           <View style={pdfStyles.summaryBox}>
-            <Text style={pdfStyles.summaryLabel}>Institute Share ({percentage}%)</Text>
-            <Text style={pdfStyles.summaryValue}>{currency} {amountToOwner.toLocaleString()}</Text>
+            <Text style={pdfStyles.summaryLabel}>Total Institute Share</Text>
+            <Text style={pdfStyles.summaryValue}>{currency} {totalInstituteShare.toLocaleString()}</Text>
           </View>
           <View style={pdfStyles.summaryBox}>
             <Text style={pdfStyles.summaryLabel}>Teacher Net Payout</Text>
@@ -349,7 +365,7 @@ const TeacherAgreementPDF = ({ data, orgName = 'Genesis', orgTagline = 'Smart Tu
           <Text style={pdfStyles.paragraph}>Teacher Name: {teacherName || '___________________________'}</Text>
           <Text style={pdfStyles.paragraph}>Teacher ID: {teacherId || '___________________________'}</Text>
           <Text style={pdfStyles.paragraph}>Subject / Class: {subject || '___________________________'}</Text>
-          <Text style={pdfStyles.paragraph}>Monthly Classroom Rental: {currency} {Number(rental || 0).toLocaleString()}</Text>
+          <Text style={pdfStyles.paragraph}>Institute Share Model: {shareTypeLabel}</Text>
         </View>
 
         <Text style={pdfStyles.sectionTitle}>2. Terms &amp; Conditions</Text>
@@ -357,7 +373,13 @@ const TeacherAgreementPDF = ({ data, orgName = 'Genesis', orgTagline = 'Smart Tu
           This agreement is entered into on {date} between {orgName} — {orgTagline} (&quot;Institute&quot;) and {teacherName || 'the Teacher'} (ID: {teacherId || 'N/A'}) for conducting {subject || 'assigned A/L'} classes.
         </Text>
         <Text style={pdfStyles.paragraph}>
-          Based on the monthly gross class revenue of {currency} {totalRevenue.toLocaleString()}, the Institute receives {percentage}% ({currency} {amountToOwner.toLocaleString()}) plus the agreed monthly classroom rental of {currency} {Number(rental || 0).toLocaleString()}. The remaining net amount of {currency} {teacherPayout.toLocaleString()} is payable to the Teacher in accordance with the Institute&apos;s monthly settlement schedule.
+          {shareType === 'owner'
+            ? `As the Institute Owner / Super Admin instructor, 100% of monthly gross class revenue (${currency} ${totalRevenue.toLocaleString()}) is retained directly as Institute Revenue with no external teacher payout split.`
+            : shareType === 'rental'
+              ? `Under the Fixed Monthly Rental model, the Institute receives a fixed monthly classroom rental of ${currency} ${Number(rental || 0).toLocaleString()} regardless of student fee revenue. Based on monthly gross class revenue of ${currency} ${totalRevenue.toLocaleString()}, the remaining net amount of ${currency} ${teacherPayout.toLocaleString()} is payable to the Teacher.`
+              : shareType === 'both'
+                ? `Based on monthly gross class revenue of ${currency} ${totalRevenue.toLocaleString()}, the Institute receives ${percentage}% (${currency} ${amountToOwner.toLocaleString()}) plus the agreed monthly classroom rental of ${currency} ${Number(rental || 0).toLocaleString()}, totaling ${currency} ${totalInstituteShare.toLocaleString()}. The remaining net amount of ${currency} ${teacherPayout.toLocaleString()} is payable to the Teacher.`
+                : `Under the Monthly Revenue Share model, based on monthly gross class revenue of ${currency} ${totalRevenue.toLocaleString()}, the Institute receives ${percentage}% (${currency} ${amountToOwner.toLocaleString()}). The remaining net amount of ${currency} ${teacherPayout.toLocaleString()} is payable to the Teacher in accordance with the Institute's monthly settlement schedule.`}
         </Text>
         <Text style={pdfStyles.paragraph}>
           Both parties confirm that class schedules, student attendance, and academic materials will be maintained in compliance with {orgName} institute standards.
@@ -471,6 +493,7 @@ const Reports = () => {
 
   // Financial state
   const [transactions, setTransactions] = useState([]);
+  const [instituteRevenueReport, setInstituteRevenueReport] = useState(null);
   const [financialScope, setFinancialScope] = useState('all');
   const [selectedYear, setSelectedYear] = useState(dayjs().year());
 
@@ -484,8 +507,10 @@ const Reports = () => {
   const [attendanceRecords, setAttendanceRecords] = useState([]);
   const [attendanceLoading, setAttendanceLoading] = useState(false);
 
-  // Teachers state (for Performance + Agreement)
-  const [teachers, setTeachers] = useState([]);
+  // Teachers state (for Performance + Agreement + Attendance)
+  const [allTeachers, setAllTeachers] = useState([]);
+  const [teachersLoading, setTeachersLoading] = useState(false);
+  const [teachersError, setTeachersError] = useState('');
 
   // Agreement form state
   const [selectedTeacherId, setSelectedTeacherId] = useState('');
@@ -493,6 +518,7 @@ const Reports = () => {
   const [teacherId, setTeacherId] = useState('');
   const [agreementDate, setAgreementDate] = useState(dayjs().format('YYYY-MM-DD'));
   const [subject, setSubject] = useState('');
+  const [agreementShareType, setAgreementShareType] = useState('percentage');
   const [rental, setRental] = useState(0);
   const [monthlyRevenueInput, setMonthlyRevenueInput] = useState(0);
   const [percentage, setPercentage] = useState(orgSettings.defaultInstituteShare ?? 20);
@@ -505,42 +531,94 @@ const Reports = () => {
 
   const [snackbar, setSnackbar] = useState({ open: false, message: '', severity: 'success' });
 
-  const authHeaders = () => {
+  const authHeaders = useCallback(() => {
     const token = sessionStorage.getItem('token') || localStorage.getItem('token');
     return {
       'Authorization': `Bearer ${token}`,
       'Content-Type': 'application/json',
     };
-  };
-
-  useEffect(() => {
-    fetchBaseData();
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  const fetchBaseData = async () => {
-    setLoading(true);
+  const fetchTeachers = useCallback(async ({ silent = false } = {}) => {
+    if (!silent) setTeachersLoading(true);
+    setTeachersError('');
+    const maxAttempts = 2;
+
+    for (let attempt = 1; attempt <= maxAttempts; attempt += 1) {
+      try {
+        const res = await fetch(`${API_BASE_URL}/api/teachers`);
+        if (!res.ok) {
+          throw new Error(`Failed to load teachers (${res.status})`);
+        }
+        const rawTeachers = await res.json();
+        const list = Array.isArray(rawTeachers)
+          ? rawTeachers
+          : rawTeachers?.teachers || rawTeachers?.data || [];
+        setAllTeachers(list);
+        setTeachersError('');
+        setTeachersLoading(false);
+        return list;
+      } catch (err) {
+        if (attempt < maxAttempts) {
+          await new Promise((resolve) => setTimeout(resolve, 1200));
+        } else {
+          console.error('Error loading registered teachers:', err);
+          setTeachersError('Could not load registered teachers. Click Retry to try again.');
+        }
+      }
+    }
+
+    setTeachersLoading(false);
+    return [];
+  }, []);
+
+  const fetchClasses = useCallback(async () => {
     try {
       const headers = authHeaders();
       const classesEndpoint = isScopedTeachingRole
         ? `${API_BASE_URL}/api/classes/teacher-admin`
         : `${API_BASE_URL}/api/classes`;
+      const res = await fetch(classesEndpoint, { headers });
+      if (res.ok) {
+        const rawClasses = await res.json();
+        const scopedClasses = Array.isArray(rawClasses)
+          ? rawClasses
+          : rawClasses?.classes || rawClasses?.data || [];
+        setClasses(scopedClasses);
+        return scopedClasses;
+      }
+    } catch (err) {
+      console.error('Error loading classes for reports:', err);
+    }
+    return [];
+  }, [authHeaders, isScopedTeachingRole]);
 
-      const [txRes, classesRes, teachersRes] = await Promise.allSettled([
-        isSuperAdmin
-          ? fetch(`${API_BASE_URL}/api/financial/transactions`, { headers })
-          : Promise.resolve(null),
-        fetch(classesEndpoint, { headers }),
-        fetch(`${API_BASE_URL}/api/teachers`, { headers }),
+  const fetchTransactions = useCallback(async () => {
+    if (!isSuperAdmin) return [];
+    try {
+      const headers = authHeaders();
+      const [res, instRes] = await Promise.all([
+        fetch(`${API_BASE_URL}/api/financial/transactions`, { headers }),
+        fetch(`${API_BASE_URL}/api/financial/institute-revenue`, { headers }).catch(() => null),
       ]);
-
-      if (isSuperAdmin && txRes.status === 'fulfilled' && txRes.value && txRes.value.ok) {
-        const rawTx = await txRes.value.json();
+      if (instRes && instRes.ok) {
+        const instJson = await instRes.json();
+        if (instJson?.success) {
+          setInstituteRevenueReport(instJson);
+        }
+      }
+      if (res.ok) {
+        const rawTx = await res.json();
         const list = Array.isArray(rawTx) ? rawTx : rawTx?.data || [];
         const normalized = list.map((tx) => {
           const typeStr = String(tx.transaction_type || tx.category?.type || '').toLowerCase();
           const isRevenue = ['revenue', 'income', 'payment', 'credit'].includes(typeStr);
           const rawDate = tx.date || tx.created_at;
+          const amountNumber = Math.abs(parseFloat(tx.amount) || 0);
+          const instituteShareNumber =
+            tx.institute_share_amount !== undefined && tx.institute_share_amount !== null
+              ? Math.abs(parseFloat(tx.institute_share_amount) || 0)
+              : amountNumber;
           return {
             id: tx.id || tx.transaction_id,
             date: rawDate,
@@ -550,64 +628,119 @@ const Reports = () => {
             paymentMethod: tx.payment_method || '-',
             transactionType: typeStr || 'payment',
             isRevenue,
-            amountNumber: Math.abs(parseFloat(tx.amount) || 0),
+            amountNumber,
+            instituteShareNumber,
+            instituteShareType: tx.institute_share_type || null,
+            instituteSharePercentage: tx.institute_share_percentage ?? null,
+            monthlyRental: tx.monthly_rental ?? 0,
+            teacherName: tx.teacher_name || null,
           };
         });
         setTransactions(normalized);
+        return normalized;
       }
+    } catch (err) {
+      console.error('Error loading financial transactions:', err);
+    }
+    return [];
+  }, [authHeaders, isSuperAdmin]);
 
-      let scopedClasses = [];
-      if (classesRes.status === 'fulfilled' && classesRes.value.ok) {
-        const rawClasses = await classesRes.value.json();
-        scopedClasses = Array.isArray(rawClasses) ? rawClasses : rawClasses?.classes || rawClasses?.data || [];
-        setClasses(scopedClasses);
-      }
-
-      let allTeachers = [];
-      if (teachersRes.status === 'fulfilled' && teachersRes.value.ok) {
-        const rawTeachers = await teachersRes.value.json();
-        allTeachers = Array.isArray(rawTeachers) ? rawTeachers : rawTeachers?.data || [];
-      }
-
-      if (isScopedTeachingRole) {
-        // Scope teachers strictly to teachers linked to this Teacher's Admin / Teacher classes
-        const teacherIds = new Set(scopedClasses.map((c) => c.teacher_id).filter(Boolean));
-        if (isTeacher && currentUser?.id) {
-          teacherIds.add(currentUser.id);
-        }
-        const teacherNames = new Set(scopedClasses.map((c) => c.teacher_name).filter(Boolean));
-        let scopedTeachers = allTeachers.filter(
-          (t) => teacherIds.has(t.id) || (t.name && teacherNames.has(t.name))
-        );
-        if (scopedTeachers.length === 0 && scopedClasses.length > 0) {
-          const fallbackMap = new Map();
-          scopedClasses.forEach((c) => {
-            const tid = c.teacher_id || c.teacher_name;
-            if (tid && !fallbackMap.has(tid)) {
-              fallbackMap.set(tid, {
-                id: c.teacher_id || tid,
-                name: c.teacher_name || 'Assigned Teacher',
-                subjects: c.subject || '-',
-                qualification: '-',
-              });
-            }
-          });
-          scopedTeachers = Array.from(fallbackMap.values());
-        }
-        setTeachers(scopedTeachers);
-        if (scopedTeachers.length === 1) {
-          setAttendanceTeacherId(scopedTeachers[0].id);
-        }
-      } else {
-        setTeachers(allTeachers);
-      }
+  const fetchBaseData = useCallback(async () => {
+    setLoading(true);
+    try {
+      await Promise.allSettled([
+        fetchTeachers(),
+        fetchClasses(),
+        isSuperAdmin ? fetchTransactions() : Promise.resolve([]),
+      ]);
     } catch (err) {
       console.error('Error loading report data:', err);
       setSnackbar({ open: true, message: 'Some report data could not be loaded.', severity: 'warning' });
     } finally {
       setLoading(false);
     }
-  };
+  }, [fetchTeachers, fetchClasses, fetchTransactions, isSuperAdmin]);
+
+  useEffect(() => {
+    fetchBaseData();
+  }, [fetchBaseData]);
+
+  // Refresh relevant datasets when opening a report dialog so teachers are always up to date
+  useEffect(() => {
+    if (openDialog === 'agreement' || openDialog === 'attendance' || openDialog === 'performance') {
+      fetchTeachers({ silent: allTeachers.length > 0 });
+    }
+    if ((openDialog === 'attendance' || openDialog === 'performance') && classes.length === 0) {
+      fetchClasses();
+    }
+    if (openDialog === 'financial' && isSuperAdmin && transactions.length === 0) {
+      fetchTransactions();
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [openDialog]);
+
+  // Derive scoped teachers immediately as soon as teachers or classes load
+  const teachers = useMemo(() => {
+    if (isScopedTeachingRole) {
+      const teacherIds = new Set(classes.map((c) => c.teacher_id).filter(Boolean));
+      if (isTeacher && currentUser?.id) {
+        teacherIds.add(currentUser.id);
+      }
+      const teacherNames = new Set(classes.map((c) => c.teacher_name).filter(Boolean));
+      const scopedTeachers = allTeachers.filter(
+        (teacher) => teacherIds.has(teacher.id) || (teacher.name && teacherNames.has(teacher.name))
+      );
+      if (scopedTeachers.length > 0) {
+        return scopedTeachers;
+      }
+      if (classes.length > 0) {
+        const fallbackMap = new Map();
+        classes.forEach((c) => {
+          const tid = c.teacher_id || c.teacher_name;
+          if (tid && !fallbackMap.has(tid)) {
+            fallbackMap.set(tid, {
+              id: c.teacher_id || tid,
+              name: c.teacher_name || 'Assigned Teacher',
+              subjects: c.subject || '-',
+              qualification: '-',
+            });
+          }
+        });
+        return Array.from(fallbackMap.values());
+      }
+      return [];
+    }
+
+    if (allTeachers.length > 0) {
+      return allTeachers;
+    }
+
+    // Fallback to teachers assigned to classes if /api/teachers hasn't returned yet or failed
+    if (classes.length > 0) {
+      const fallbackMap = new Map();
+      classes.forEach((c) => {
+        const tid = c.teacher_id || c.teacher_name;
+        if (tid && !fallbackMap.has(tid)) {
+          fallbackMap.set(tid, {
+            id: c.teacher_id || tid,
+            name: c.teacher_name || 'Registered Teacher',
+            subjects: c.subject || '-',
+            qualification: '-',
+          });
+        }
+      });
+      return Array.from(fallbackMap.values());
+    }
+
+    return [];
+  }, [allTeachers, classes, isScopedTeachingRole, isTeacher, currentUser?.id]);
+
+  // Auto-select single teacher for scoped teaching roles
+  useEffect(() => {
+    if (isScopedTeachingRole && teachers.length === 1 && !attendanceTeacherId) {
+      setAttendanceTeacherId(teachers[0].id);
+    }
+  }, [isScopedTeachingRole, teachers, attendanceTeacherId]);
 
   // Classes filtered by selected Teacher in Attendance Report (empty until a teacher is selected)
   const attendanceClassesForTeacher = useMemo(() => {
@@ -661,7 +794,7 @@ const Reports = () => {
       }
     };
     loadAttendance();
-  }, [openDialog, selectedClassId]);
+  }, [openDialog, selectedClassId, authHeaders]);
 
   const filteredAttendanceRecords = useMemo(() => {
     return attendanceRecords.filter((rec) => {
@@ -688,14 +821,43 @@ const Reports = () => {
   }, [transactions, financialScope, selectedYear]);
 
   const financialSummary = useMemo(() => {
-    const revenue = filteredTransactions
-      .filter((tx) => tx.isRevenue)
-      .reduce((sum, tx) => sum + tx.amountNumber, 0);
     const expenses = filteredTransactions
       .filter((tx) => !tx.isRevenue)
       .reduce((sum, tx) => sum + tx.amountNumber, 0);
-    return { revenue, expenses, net: revenue - expenses };
-  }, [filteredTransactions]);
+
+    if (instituteRevenueReport) {
+      if (financialScope === 'annual') {
+        const yearPrefix = `${Number(selectedYear)}-`;
+        const yearMonths = (instituteRevenueReport.monthly || []).filter((m) =>
+          String(m.monthKey || '').startsWith(yearPrefix)
+        );
+        const revenue = Math.round(yearMonths.reduce((s, m) => s + (m.instituteRevenue ?? m.revenue ?? 0), 0) * 100) / 100;
+        const grossFees = Math.round(yearMonths.reduce((s, m) => s + (m.grossStudentFees || 0), 0) * 100) / 100;
+        const percentageShare = Math.round(yearMonths.reduce((s, m) => s + (m.percentageShare || 0), 0) * 100) / 100;
+        const rentalShare = Math.round(yearMonths.reduce((s, m) => s + (m.rentalShare || 0), 0) * 100) / 100;
+        return { revenue, grossFees, percentageShare, rentalShare, expenses, net: revenue - expenses };
+      }
+      const s = instituteRevenueReport.summary || {};
+      const revenue = Number(s.totalInstituteRevenue ?? s.totalRevenue ?? 0);
+      const grossFees = Number(s.grossStudentFees ?? 0);
+      return {
+        revenue,
+        grossFees,
+        percentageShare: Number(s.percentageShareTotal ?? 0),
+        rentalShare: Number(s.rentalShareTotal ?? 0),
+        expenses,
+        net: revenue - expenses,
+      };
+    }
+
+    const grossFees = filteredTransactions
+      .filter((tx) => tx.isRevenue)
+      .reduce((sum, tx) => sum + tx.amountNumber, 0);
+    const revenue = filteredTransactions
+      .filter((tx) => tx.isRevenue)
+      .reduce((sum, tx) => sum + (tx.instituteShareNumber ?? tx.amountNumber), 0);
+    return { revenue, grossFees, percentageShare: revenue, rentalShare: 0, expenses, net: revenue - expenses };
+  }, [filteredTransactions, instituteRevenueReport, financialScope, selectedYear]);
 
   const attendanceSummary = useMemo(() => {
     const total = filteredAttendanceRecords.length;
@@ -762,16 +924,52 @@ const Reports = () => {
 
   const handleSelectAgreementTeacher = (id) => {
     setSelectedTeacherId(id);
-    const matched = teachers.find((t) => t.id === id);
+    if (!id) return;
+    const matched = teachers.find((teacher) => teacher.id === id);
     if (matched) {
       setTeacherId(matched.id);
       setTeacherName(matched.name || '');
-      setSubject(matched.subjects || '');
+      const assignedSubjects = classes
+        .filter((c) => c.teacher_id === matched.id || (c.teacher_name && c.teacher_name === matched.name))
+        .map((c) => c.subject)
+        .filter(Boolean);
+      const uniqueSubjects = Array.from(new Set(assignedSubjects)).join(', ');
+      setSubject(matched.subjects && matched.subjects !== '-' ? matched.subjects : uniqueSubjects);
+
+      const shareType = matched.is_super_admin_teacher
+        ? 'owner'
+        : (['percentage', 'rental', 'both', 'owner'].includes(matched.institute_share_type)
+            ? matched.institute_share_type
+            : 'percentage');
+      setAgreementShareType(shareType);
+      setPercentage(
+        shareType === 'owner'
+          ? 100
+          : shareType === 'rental'
+            ? 0
+            : (matched.institute_share_percentage !== undefined && matched.institute_share_percentage !== null
+                ? Number(matched.institute_share_percentage)
+                : (orgSettings.defaultInstituteShare ?? 20))
+      );
+      setRental(
+        shareType === 'owner' || shareType === 'percentage'
+          ? 0
+          : (Number(matched.monthly_rental) || 0)
+      );
+
+      // Auto-fill current month's gross student fee revenue for this teacher if available
+      const revRow = (instituteRevenueReport?.teacherBreakdown || []).find((r) => r.id === matched.id);
+      if (revRow) {
+        setMonthlyRevenueInput(Number(revRow.currentMonthGrossFees || revRow.grossStudentFees || 0));
+      }
     }
   };
 
-  const amountToOwner = Math.round(((Number(monthlyRevenueInput) || 0) * (Number(percentage) || 0)) / 100);
-  const teacherPayout = Math.max(0, (Number(monthlyRevenueInput) || 0) - amountToOwner - (Number(rental) || 0));
+  const effectivePercentage = agreementShareType === 'owner' ? 100 : agreementShareType === 'rental' ? 0 : (Number(percentage) || 0);
+  const effectiveRental = agreementShareType === 'owner' || agreementShareType === 'percentage' ? 0 : (Number(rental) || 0);
+  const amountToOwner = Math.round(((Number(monthlyRevenueInput) || 0) * effectivePercentage) / 100);
+  const totalInstituteShare = amountToOwner + effectiveRental;
+  const teacherPayout = Math.max(0, (Number(monthlyRevenueInput) || 0) - totalInstituteShare);
 
   const dialogPaperSx = {
     backgroundColor: darkMode ? '#1E293B' : '#FFFFFF',
@@ -837,6 +1035,7 @@ const Reports = () => {
         backgroundColor: darkMode ? '#0F172A' : '#FFFFFF',
         color: darkMode ? '#F8FAFC' : '#0F172A',
         border: `1px solid ${darkMode ? 'rgba(148, 163, 184, 0.24)' : '#E2E8F0'}`,
+        maxHeight: 320,
       },
     },
   };
@@ -1143,33 +1342,46 @@ const Reports = () => {
           </Box>
 
           <Grid container spacing={2} sx={{ mb: 3 }}>
-            <Grid item xs={12} sm={4}>
+            <Grid item xs={12} sm={6} md={3}>
               <Box sx={statCardSx}>
                 <Typography variant="caption" sx={{ color: darkMode ? '#94A3B8' : '#64748B', fontWeight: 600 }}>
-                  TOTAL REVENUE
+                  INSTITUTE SHARE REVENUE
                 </Typography>
                 <Typography variant="h6" sx={{ fontWeight: 800, color: '#10B981', mt: 0.5 }}>
-                  LKR {financialSummary.revenue.toLocaleString()}
+                  {currency} {financialSummary.revenue.toLocaleString()}
+                </Typography>
+                <Typography variant="caption" sx={{ color: darkMode ? '#94A3B8' : '#64748B', display: 'block', mt: 0.25 }}>
+                  % Share: {currency} {(financialSummary.percentageShare || 0).toLocaleString()} • Rental: {currency} {(financialSummary.rentalShare || 0).toLocaleString()}
                 </Typography>
               </Box>
             </Grid>
-            <Grid item xs={12} sm={4}>
+            <Grid item xs={12} sm={6} md={3}>
+              <Box sx={statCardSx}>
+                <Typography variant="caption" sx={{ color: darkMode ? '#94A3B8' : '#64748B', fontWeight: 600 }}>
+                  GROSS STUDENT FEES
+                </Typography>
+                <Typography variant="h6" sx={{ fontWeight: 800, color: darkMode ? '#E2E8F0' : '#0F172A', mt: 0.5 }}>
+                  {currency} {(financialSummary.grossFees || 0).toLocaleString()}
+                </Typography>
+              </Box>
+            </Grid>
+            <Grid item xs={12} sm={6} md={3}>
               <Box sx={statCardSx}>
                 <Typography variant="caption" sx={{ color: darkMode ? '#94A3B8' : '#64748B', fontWeight: 600 }}>
                   TOTAL EXPENSES
                 </Typography>
                 <Typography variant="h6" sx={{ fontWeight: 800, color: '#F87171', mt: 0.5 }}>
-                  LKR {financialSummary.expenses.toLocaleString()}
+                  {currency} {financialSummary.expenses.toLocaleString()}
                 </Typography>
               </Box>
             </Grid>
-            <Grid item xs={12} sm={4}>
+            <Grid item xs={12} sm={6} md={3}>
               <Box sx={statCardSx}>
                 <Typography variant="caption" sx={{ color: darkMode ? '#94A3B8' : '#64748B', fontWeight: 600 }}>
-                  NET BALANCE
+                  NET INSTITUTE BALANCE
                 </Typography>
                 <Typography variant="h6" sx={{ fontWeight: 800, color: darkMode ? '#A5B4FC' : '#4F46E5', mt: 0.5 }}>
-                  LKR {financialSummary.net.toLocaleString()}
+                  {currency} {financialSummary.net.toLocaleString()}
                 </Typography>
               </Box>
             </Grid>
@@ -1230,6 +1442,15 @@ const Reports = () => {
                         </TableCell>
                         <TableCell align="right" sx={{ ...tableBodyCellSx, fontWeight: 600 }}>
                           {tx.amountNumber.toLocaleString()}
+                          {tx.isRevenue && tx.instituteShareType && tx.instituteShareType !== 'direct' && (
+                            <Typography variant="caption" sx={{ display: 'block', color: '#10B981', fontWeight: 600 }}>
+                              {tx.instituteShareType === 'owner'
+                                ? `Owner (100%): ${tx.instituteShareNumber.toLocaleString()}`
+                                : tx.instituteShareType === 'rental'
+                                  ? `Rental (${currency} ${Number(tx.monthlyRental || 0).toLocaleString()}/mo)`
+                                  : `Share (${tx.instituteSharePercentage}%): ${tx.instituteShareNumber.toLocaleString()}`}
+                            </Typography>
+                          )}
                         </TableCell>
                       </TableRow>
                     ))
@@ -1350,11 +1571,11 @@ const Reports = () => {
                   MenuProps={menuProps}
                 >
                   <MenuItem value="">
-                    <em>Select a teacher...</em>
+                    <em>{teachersLoading && teachers.length === 0 ? 'Loading teachers...' : 'Select a teacher...'}</em>
                   </MenuItem>
-                  {teachers.map((t) => (
-                    <MenuItem key={t.id} value={t.id}>
-                      {t.name} {t.subjects ? `— ${t.subjects}` : ''}
+                  {teachers.map((teacher) => (
+                    <MenuItem key={teacher.id} value={teacher.id}>
+                      {teacher.name} {teacher.subjects ? `— ${teacher.subjects}` : ''}
                     </MenuItem>
                   ))}
                 </Select>
@@ -1903,23 +2124,56 @@ const Reports = () => {
           <Grid container spacing={2} sx={{ mb: 3 }}>
             <Grid item xs={12}>
               <FormControl fullWidth size="small" sx={fieldSx}>
-                <InputLabel>Select Registered Teacher (Optional Auto-Fill)</InputLabel>
+                <InputLabel shrink>Select Registered Teacher (Optional Auto-Fill)</InputLabel>
                 <Select
                   value={selectedTeacherId}
                   label="Select Registered Teacher (Optional Auto-Fill)"
+                  displayEmpty
+                  notched
                   onChange={(e) => handleSelectAgreementTeacher(e.target.value)}
                   MenuProps={menuProps}
                 >
                   <MenuItem value="">
                     <em>Custom / Enter manually</em>
                   </MenuItem>
-                  {teachers.map((t) => (
-                    <MenuItem key={t.id} value={t.id}>
-                      {t.name} ({t.id}) — {t.subjects || 'General'}
+                  {teachersLoading && teachers.length === 0 ? (
+                    <MenuItem disabled value="__loading__">
+                      <Box sx={{ display: 'flex', alignItems: 'center', gap: 1 }}>
+                        <CircularProgress size={16} sx={{ color: '#6366F1' }} />
+                        <span>Loading registered teachers...</span>
+                      </Box>
                     </MenuItem>
-                  ))}
+                  ) : teachers.length === 0 ? (
+                    <MenuItem disabled value="__empty__">
+                      <em>No registered teachers found</em>
+                    </MenuItem>
+                  ) : (
+                    teachers.map((teacher) => (
+                      <MenuItem key={teacher.id} value={teacher.id}>
+                        {teacher.name} ({teacher.id}) — {teacher.subjects || 'General'}
+                      </MenuItem>
+                    ))
+                  )}
                 </Select>
               </FormControl>
+              {teachersError && teachers.length === 0 && (
+                <Alert
+                  severity="warning"
+                  sx={{ mt: 1, py: 0.25, borderRadius: '10px' }}
+                  action={
+                    <Button
+                      color="inherit"
+                      size="small"
+                      onClick={() => fetchTeachers()}
+                      sx={{ fontWeight: 700, textTransform: 'none' }}
+                    >
+                      Retry
+                    </Button>
+                  }
+                >
+                  {teachersError}
+                </Alert>
+              )}
             </Grid>
 
             <Grid item xs={12} sm={6}>
@@ -1964,40 +2218,73 @@ const Reports = () => {
                 sx={fieldSx}
               />
             </Grid>
-            <Grid item xs={12} sm={4}>
+            <Grid item xs={12}>
+              <FormControl fullWidth size="small" sx={fieldSx}>
+                <InputLabel shrink>Institute Share Type</InputLabel>
+                <Select
+                  value={agreementShareType}
+                  label="Institute Share Type"
+                  notched
+                  onChange={(e) => {
+                    const nextType = e.target.value;
+                    setAgreementShareType(nextType);
+                    if (nextType === 'owner') {
+                      setPercentage(100);
+                      setRental(0);
+                    } else if (nextType === 'rental') {
+                      setPercentage(0);
+                    } else if (nextType === 'percentage') {
+                      setRental(0);
+                      if (!percentage || percentage === 100) setPercentage(orgSettings.defaultInstituteShare ?? 20);
+                    }
+                  }}
+                  MenuProps={menuProps}
+                >
+                  <MenuItem value="percentage">Monthly Revenue (%) — Percentage of Student Fees</MenuItem>
+                  <MenuItem value="rental">Monthly Rental — Fixed Monthly Amount ({currency})</MenuItem>
+                  <MenuItem value="both">Monthly Revenue (%) + Monthly Rental</MenuItem>
+                  <MenuItem value="owner">Institute Owner / Super Admin — 100% Institute Revenue</MenuItem>
+                </Select>
+              </FormControl>
+            </Grid>
+            <Grid item xs={12} sm={agreementShareType === 'owner' ? 12 : agreementShareType === 'both' ? 4 : 6}>
               <TextField
                 fullWidth
                 size="small"
                 type="number"
-                label="Monthly Revenue (LKR)"
+                label={`Monthly Student Fees Revenue (${currency})`}
                 value={monthlyRevenueInput}
                 onChange={(e) => setMonthlyRevenueInput(Number(e.target.value) || 0)}
                 sx={fieldSx}
               />
             </Grid>
-            <Grid item xs={12} sm={4}>
-              <TextField
-                fullWidth
-                size="small"
-                type="number"
-                label="Monthly Rental (LKR)"
-                value={rental}
-                onChange={(e) => setRental(Number(e.target.value) || 0)}
-                sx={fieldSx}
-              />
-            </Grid>
-            <Grid item xs={12} sm={4}>
-              <TextField
-                fullWidth
-                size="small"
-                type="number"
-                label="Institute Share (%)"
-                inputProps={{ min: 0, max: 100 }}
-                value={percentage}
-                onChange={(e) => setPercentage(Number(e.target.value) || 0)}
-                sx={fieldSx}
-              />
-            </Grid>
+            {(agreementShareType === 'rental' || agreementShareType === 'both') && (
+              <Grid item xs={12} sm={agreementShareType === 'both' ? 4 : 6}>
+                <TextField
+                  fullWidth
+                  size="small"
+                  type="number"
+                  label={`Monthly Rental (${currency})`}
+                  value={rental}
+                  onChange={(e) => setRental(Number(e.target.value) || 0)}
+                  sx={fieldSx}
+                />
+              </Grid>
+            )}
+            {(agreementShareType === 'percentage' || agreementShareType === 'both') && (
+              <Grid item xs={12} sm={agreementShareType === 'both' ? 4 : 6}>
+                <TextField
+                  fullWidth
+                  size="small"
+                  type="number"
+                  label="Institute Share (%)"
+                  inputProps={{ min: 0, max: 100 }}
+                  value={percentage}
+                  onChange={(e) => setPercentage(Number(e.target.value) || 0)}
+                  sx={fieldSx}
+                />
+              </Grid>
+            )}
           </Grid>
 
           <Box
@@ -2012,28 +2299,36 @@ const Reports = () => {
               Live Settlement Breakdown
             </Typography>
             <Grid container spacing={2}>
-              <Grid item xs={12} sm={4}>
+              <Grid item xs={12} sm={3}>
                 <Typography variant="caption" sx={{ color: darkMode ? '#94A3B8' : '#64748B' }}>
-                  Institute Share ({percentage}%)
+                  Revenue Share ({effectivePercentage}%)
                 </Typography>
                 <Typography variant="subtitle1" sx={{ fontWeight: 700, color: darkMode ? '#F8FAFC' : '#0F172A' }}>
-                  LKR {amountToOwner.toLocaleString()}
+                  {currency} {amountToOwner.toLocaleString()}
                 </Typography>
               </Grid>
-              <Grid item xs={12} sm={4}>
+              <Grid item xs={12} sm={3}>
                 <Typography variant="caption" sx={{ color: darkMode ? '#94A3B8' : '#64748B' }}>
                   Classroom Rental
                 </Typography>
                 <Typography variant="subtitle1" sx={{ fontWeight: 700, color: darkMode ? '#F8FAFC' : '#0F172A' }}>
-                  LKR {(Number(rental) || 0).toLocaleString()}
+                  {currency} {effectiveRental.toLocaleString()}
                 </Typography>
               </Grid>
-              <Grid item xs={12} sm={4}>
+              <Grid item xs={12} sm={3}>
+                <Typography variant="caption" sx={{ color: darkMode ? '#94A3B8' : '#64748B' }}>
+                  Total Institute Share
+                </Typography>
+                <Typography variant="subtitle1" sx={{ fontWeight: 800, color: darkMode ? '#A5B4FC' : '#4F46E5' }}>
+                  {currency} {totalInstituteShare.toLocaleString()}
+                </Typography>
+              </Grid>
+              <Grid item xs={12} sm={3}>
                 <Typography variant="caption" sx={{ color: darkMode ? '#94A3B8' : '#64748B' }}>
                   Teacher Net Payout
                 </Typography>
                 <Typography variant="subtitle1" sx={{ fontWeight: 800, color: '#10B981' }}>
-                  LKR {teacherPayout.toLocaleString()}
+                  {currency} {teacherPayout.toLocaleString()}
                 </Typography>
               </Grid>
             </Grid>
@@ -2054,10 +2349,12 @@ const Reports = () => {
                   teacherId,
                   date: agreementDate,
                   subject,
-                  rental: Number(rental) || 0,
-                  percentage: Number(percentage) || 0,
+                  shareType: agreementShareType,
+                  rental: effectiveRental,
+                  percentage: effectivePercentage,
                   totalRevenue: Number(monthlyRevenueInput) || 0,
                   amountToOwner,
+                  totalInstituteShare,
                   teacherPayout,
                 }}
                 orgName={orgName}

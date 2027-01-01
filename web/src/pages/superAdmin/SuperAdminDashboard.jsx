@@ -165,7 +165,7 @@ const ModernRevenueChart = ({ data, summary, onRefresh, loading }) => {
     const { darkMode } = useThemeContext();
 
     const getMetricLabel = () => {
-        return 'Revenue';
+        return 'Institute Revenue';
     };
 
     const getMetricFormatter = (value) => {
@@ -224,7 +224,7 @@ const ModernRevenueChart = ({ data, summary, onRefresh, loading }) => {
                                         mb: 0.5
                                     }}
                                 >
-                                    {getMetricLabel()} Overview
+                                    Institute Revenue Overview (Teachers&apos; Share)
                                 </Typography>
                                 <Typography
                                     variant="body2"
@@ -232,7 +232,7 @@ const ModernRevenueChart = ({ data, summary, onRefresh, loading }) => {
                                         color: darkMode ? '#94a3b8' : '#64748b',
                                     }}
                                 >
-                                    Total: {getMetricFormatter(summary?.totalRevenue)} • This Month: {getMetricFormatter(summary?.currentMonthRevenue)} ({summary?.transactionCount || 0} {summary?.transactionCount === 1 ? 'payment' : 'payments'})
+                                    Institute Share Total: {getMetricFormatter(summary?.totalRevenue)} • This Month: {getMetricFormatter(summary?.currentMonthRevenue)} • Gross Student Fees: {getMetricFormatter(summary?.grossStudentFees)} ({summary?.transactionCount || 0} {summary?.transactionCount === 1 ? 'payment' : 'payments'})
                                 </Typography>
                             </Box>
                         </Box>
@@ -314,11 +314,22 @@ const ModernRevenueChart = ({ data, summary, onRefresh, loading }) => {
                                 />
                                 <RechartsTooltip
                                     formatter={(value, _name, props) => {
-                                        const txCount = props?.payload?.count;
-                                        const countLabel = typeof txCount === 'number'
-                                            ? ` (${txCount} ${txCount === 1 ? 'payment' : 'payments'})`
-                                            : '';
-                                        return [`${getMetricFormatter(value)}${countLabel}`, getMetricLabel()];
+                                        const payload = props?.payload || {};
+                                        const parts = [];
+                                        if (payload.ownerShare > 0) {
+                                            parts.push(`Owner 100%: ${getMetricFormatter(payload.ownerShare)}`);
+                                        }
+                                        if (payload.percentageShare > 0) {
+                                            parts.push(`% Share: ${getMetricFormatter(payload.percentageShare)}`);
+                                        }
+                                        if (payload.rentalShare > 0) {
+                                            parts.push(`Rental: ${getMetricFormatter(payload.rentalShare)}`);
+                                        }
+                                        if (payload.grossStudentFees > 0) {
+                                            parts.push(`Gross Fees: ${getMetricFormatter(payload.grossStudentFees)}`);
+                                        }
+                                        const detailStr = parts.length > 0 ? ` (${parts.join(' | ')})` : '';
+                                        return [`${getMetricFormatter(value)}${detailStr}`, 'Institute Share'];
                                     }}
                                     contentStyle={{
                                         backgroundColor: darkMode ? 'rgba(30, 41, 59, 0.95)' : 'rgba(255, 255, 255, 0.95)',

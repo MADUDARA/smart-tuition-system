@@ -47,6 +47,43 @@ const generateTeacherId = async () => {
 
 const { notifySubAdminAction } = require('../services/subAdminAuditNotificationService');
 
+const normalizeInstituteShare = (body = {}, existing = null, forceOwner = false) => {
+    if (forceOwner) {
+        return {
+            institute_share_type: 'owner',
+            institute_share_percentage: 100,
+            monthly_rental: 0,
+        };
+    }
+
+    const rawType = String(
+        body.institute_share_type ?? existing?.institute_share_type ?? 'percentage'
+    ).trim().toLowerCase();
+    const shareType = ['percentage', 'rental', 'both', 'owner'].includes(rawType) ? rawType : 'percentage';
+
+    if (shareType === 'owner') {
+        return {
+            institute_share_type: 'owner',
+            institute_share_percentage: 100,
+            monthly_rental: 0,
+        };
+    }
+
+    const rawPct = body.institute_share_percentage ?? existing?.institute_share_percentage ?? 20;
+    const parsedPct = parseFloat(rawPct);
+    const safePct = Number.isFinite(parsedPct) ? Math.min(100, Math.max(0, parsedPct)) : 20;
+
+    const rawRental = body.monthly_rental ?? existing?.monthly_rental ?? 0;
+    const parsedRental = parseFloat(rawRental);
+    const safeRental = Number.isFinite(parsedRental) ? Math.max(0, parsedRental) : 0;
+
+    return {
+        institute_share_type: shareType,
+        institute_share_percentage: shareType === 'rental' ? 0 : Math.round(safePct * 100) / 100,
+        monthly_rental: shareType === 'percentage' ? 0 : Math.round(safeRental * 100) / 100,
+    };
+};
+
 const registerTeacher = async (req, res) => {
     const transaction = await sequelize.transaction();
 
@@ -169,6 +206,7 @@ const registerTeacher = async (req, res) => {
 
         // Create teacher details within transaction
         console.log('Creating teacher details...');
+        const shareTerms = normalizeInstituteShare(req.body);
         const teacherDetail = await TeacherDetail.create({
             user_id: userId,
             address,
@@ -177,7 +215,8 @@ const registerTeacher = async (req, res) => {
             experience: parseInt(experience) || 0,
             description: description || '',
             status: 'active',
-            profile_picture: req.file ? `uploads/${req.file.filename}` : null
+            profile_picture: req.file ? `uploads/${req.file.filename}` : null,
+            ...shareTerms
         }, { transaction });
         console.log('Teacher details created successfully:', teacherDetail.id);
 
@@ -208,7 +247,10 @@ const registerTeacher = async (req, res) => {
                 qualification: teacherDetail.qualification,
                 experience: teacherDetail.experience,
                 description: teacherDetail.description,
-                profile_picture: teacherDetail.profile_picture
+                profile_picture: teacherDetail.profile_picture,
+                institute_share_type: teacherDetail.institute_share_type,
+                institute_share_percentage: parseFloat(teacherDetail.institute_share_percentage) || 0,
+                monthly_rental: parseFloat(teacherDetail.monthly_rental) || 0
             }
         });
     } catch (error) {
@@ -245,29 +287,74 @@ const getTeachers = async (req, res) => {
     try {
         console.log('Fetching all teachers');
         const teachers = await User.findAll({
-            where: { role: 'teacher' },
+            where: {
+                role: { [Op.in]: ['teacher', 'superAdmin'] }
+            },
             include: [{
                 model: TeacherDetail,
                 as: 'teacherDetail',
-                attributes: ['address', 'subjects', 'qualification', 'experience', 'profile_picture']
+                required: false,
+                attributes: [
+                    'address',
+                    'subjects',
+                    'qualification',
+                    'experience',
+                    'description',
+                    'status',
+                    'profile_picture',
+                    'institute_share_type',
+                    'institute_share_percentage',
+                    'monthly_rental'
+                ]
             }],
-            attributes: ['id', 'name', 'email', 'phone', 'status', 'created_at', 'updated_at']
+            attributes: ['id', 'name', 'email', 'phone', 'role', 'status', 'created_at', 'updated_at']
+        });
+
+        // Include all regular teachers + any Super Admin who has enabled their active teaching profile
+        const eligibleTeachers = teachers.filter((u) => {
+            if (u.role === 'teacher') return true;
+            if (u.role === 'superAdmin') {
+                return Boolean(u.teacherDetail && String(u.teacherDetail.status || 'active').toLowerCase() === 'active');
+            }
+            return false;
         });
 
         // Format the data for the frontend
-        const formattedTeachers = teachers.map(teacher => {
+        const formattedTeachers = eligibleTeachers.map(teacher => {
             const details = teacher.teacherDetail || {};
+            const isSuperAdminTeacher = teacher.role === 'superAdmin';
+            const shareType = isSuperAdminTeacher
+                ? 'owner'
+                : (['percentage', 'rental', 'both', 'owner'].includes(details.institute_share_type)
+                    ? details.institute_share_type
+                    : 'percentage');
+            const sharePercentage = shareType === 'owner'
+                ? 100
+                : (details.institute_share_percentage !== undefined && details.institute_share_percentage !== null
+                    ? parseFloat(details.institute_share_percentage)
+                    : (shareType === 'rental' ? 0 : 20));
+            const monthlyRental = (shareType === 'owner' || shareType === 'percentage')
+                ? 0
+                : (details.monthly_rental !== undefined && details.monthly_rental !== null
+                    ? parseFloat(details.monthly_rental)
+                    : 0);
             return {
                 id: teacher.id,
                 name: teacher.name,
                 email: teacher.email,
                 phone: teacher.phone || '',
+                role: teacher.role,
+                is_super_admin_teacher: isSuperAdminTeacher,
                 status: teacher.status,
                 address: details.address || '',
                 subjects: details.subjects || '',
                 qualification: details.qualification || '',
                 experience: details.experience || 0,
+                description: details.description || '',
                 profile_picture: details.profile_picture || null,
+                institute_share_type: shareType,
+                institute_share_percentage: Number.isFinite(sharePercentage) ? sharePercentage : 20,
+                monthly_rental: Number.isFinite(monthlyRental) ? monthlyRental : 0,
                 created_at: teacher.created_at,
                 updated_at: teacher.updated_at
             };
@@ -282,6 +369,144 @@ const getTeachers = async (req, res) => {
             error: error.message,
             stack: process.env.NODE_ENV === 'development' ? error.stack : undefined
         });
+    }
+};
+
+// Get logged-in Super Admin's optional teaching profile (same account, 100% institute share)
+const getSuperAdminTeacherProfile = async (req, res) => {
+    try {
+        const user = await User.findByPk(req.user.id, {
+            attributes: ['id', 'name', 'email', 'phone', 'role', 'status'],
+            include: [{
+                model: TeacherDetail,
+                as: 'teacherDetail',
+                required: false,
+            }]
+        });
+        if (!user) {
+            return res.status(404).json({ success: false, message: 'Super Admin account not found' });
+        }
+        const detail = user.teacherDetail;
+        const enabled = Boolean(detail && String(detail.status || 'active').toLowerCase() === 'active');
+        res.json({
+            success: true,
+            enabled,
+            profile: {
+                id: user.id,
+                name: user.name,
+                email: user.email,
+                phone: user.phone || '',
+                address: detail?.address || '',
+                subjects: detail?.subjects || '',
+                qualification: detail?.qualification || '',
+                experience: detail?.experience || 0,
+                description: detail?.description || '',
+                institute_share_type: 'owner',
+                institute_share_percentage: 100,
+                monthly_rental: 0,
+            }
+        });
+    } catch (error) {
+        console.error('Error fetching Super Admin teacher profile:', error);
+        res.status(500).json({ success: false, message: 'Error fetching Super Admin teaching profile' });
+    }
+};
+
+// Enable, update, or disable Super Admin self-teaching mode (reuses existing Super Admin account, 100% institute share)
+const upsertSuperAdminTeacherProfile = async (req, res) => {
+    try {
+        const user = await User.findByPk(req.user.id);
+        if (!user || user.role !== 'superAdmin') {
+            return res.status(403).json({ success: false, message: 'Only Super Admin can configure this profile' });
+        }
+
+        const {
+            enabled = true,
+            subjects,
+            qualification,
+            experience = 0,
+            address,
+            description = '',
+            phone,
+        } = req.body || {};
+
+        let detail = await TeacherDetail.findOne({ where: { user_id: user.id } });
+
+        if (!enabled) {
+            if (detail) {
+                await detail.update({ status: 'inactive' });
+            }
+            return res.json({
+                success: true,
+                enabled: false,
+                message: 'Super Admin teaching profile disabled. Past classes and revenue history are preserved.',
+            });
+        }
+
+        const cleanSubjects = String(subjects || detail?.subjects || '').trim();
+        const cleanQualification = String(qualification || detail?.qualification || 'Institute Owner / Lead Lecturer').trim();
+        const cleanAddress = String(address || detail?.address || 'Institute Head Office').trim();
+
+        if (!cleanSubjects) {
+            return res.status(400).json({
+                success: false,
+                message: 'Please select a primary subject for your teaching profile.',
+            });
+        }
+
+        if (phone !== undefined && String(phone).trim()) {
+            await user.update({ phone: String(phone).trim() });
+        }
+
+        if (detail) {
+            await detail.update({
+                subjects: cleanSubjects,
+                qualification: cleanQualification,
+                experience: Math.max(0, parseInt(experience, 10) || 0),
+                address: cleanAddress,
+                description: String(description ?? detail.description ?? ''),
+                status: 'active',
+                institute_share_type: 'owner',
+                institute_share_percentage: 100,
+                monthly_rental: 0,
+            });
+        } else {
+            detail = await TeacherDetail.create({
+                user_id: user.id,
+                subjects: cleanSubjects,
+                qualification: cleanQualification,
+                experience: Math.max(0, parseInt(experience, 10) || 0),
+                address: cleanAddress,
+                description: String(description || ''),
+                status: 'active',
+                institute_share_type: 'owner',
+                institute_share_percentage: 100,
+                monthly_rental: 0,
+            });
+        }
+
+        return res.json({
+            success: true,
+            enabled: true,
+            message: 'Super Admin teaching profile saved! 100% of fees from your classes now count as Institute Revenue.',
+            profile: {
+                id: user.id,
+                name: user.name,
+                email: user.email,
+                phone: user.phone || '',
+                address: detail.address,
+                subjects: detail.subjects,
+                qualification: detail.qualification,
+                experience: detail.experience,
+                description: detail.description,
+                institute_share_type: 'owner',
+                institute_share_percentage: 100,
+                monthly_rental: 0,
+            }
+        });
+    } catch (error) {
+        console.error('Error saving Super Admin teacher profile:', error);
+        res.status(500).json({ success: false, message: error.message || 'Error saving Super Admin teaching profile' });
     }
 };
 
@@ -323,6 +548,7 @@ const updateTeacher = async (req, res) => {
 
         // Update teacher details
         const teacherDetail = await TeacherDetail.findOne({ where: { user_id: id } });
+        const shareTerms = normalizeInstituteShare(req.body, teacherDetail, user.role === 'superAdmin');
         if (teacherDetail) {
             await teacherDetail.update({
                 phone,
@@ -330,7 +556,9 @@ const updateTeacher = async (req, res) => {
                 subjects,
                 qualification,
                 experience: experience || 0,
-                profile_picture: req.file ? `uploads/${req.file.filename}` : teacherDetail.profile_picture
+                ...(req.body.description !== undefined ? { description: req.body.description } : {}),
+                profile_picture: req.file ? `uploads/${req.file.filename}` : teacherDetail.profile_picture,
+                ...shareTerms
             });
         }
 
@@ -355,7 +583,10 @@ const updateTeacher = async (req, res) => {
                 subjects: teacherDetail.subjects,
                 qualification: teacherDetail.qualification,
                 experience: teacherDetail.experience,
-                profile_picture: teacherDetail.profile_picture
+                profile_picture: teacherDetail.profile_picture,
+                institute_share_type: teacherDetail.institute_share_type,
+                institute_share_percentage: parseFloat(teacherDetail.institute_share_percentage) || 0,
+                monthly_rental: parseFloat(teacherDetail.monthly_rental) || 0
             }
         });
     } catch (error) {
@@ -385,6 +616,12 @@ const deleteTeacher = async (req, res) => {
         if (!user) {
             await transaction.rollback();
             return res.status(404).json({ message: 'Teacher not found' });
+        }
+        if (user.role === 'superAdmin') {
+            await transaction.rollback();
+            return res.status(400).json({
+                message: 'Super Admin account cannot be deleted here. Turn off "Super Admin Also Teaches" to remove yourself from the teachers list.',
+            });
         }
 
         // Collect uploaded files for removal after commit
@@ -518,5 +755,7 @@ module.exports = {
     registerTeacher,
     getTeachers,
     updateTeacher,
-    deleteTeacher
+    deleteTeacher,
+    getSuperAdminTeacherProfile,
+    upsertSuperAdminTeacherProfile
 }; 

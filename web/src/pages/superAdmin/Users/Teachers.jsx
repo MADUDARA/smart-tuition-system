@@ -33,6 +33,8 @@ import {
   Chip,
   CircularProgress,
   Grid,
+  Switch,
+  FormControlLabel,
 } from '@mui/material';
 import {
   Add as AddIcon,
@@ -96,6 +98,9 @@ const Teachers = () => {
     qualification: '',
     experience: 0,
     description: '',
+    institute_share_type: 'percentage',
+    institute_share_percentage: orgSettings?.defaultInstituteShare ?? 20,
+    monthly_rental: 0,
     profileImage: null,
   });
   const [formErrors, setFormErrors] = useState({});
@@ -110,6 +115,20 @@ const Teachers = () => {
   const [showRequestDialog, setShowRequestDialog] = useState(false);
   const [socket, setSocket] = useState(null);
   const [teacherAdminAssignmentDialog, setTeacherAdminAssignmentDialog] = useState({ open: false });
+
+  // Super Admin self-teaching profile state (same account, 100% institute share)
+  const [superAdminTeaching, setSuperAdminTeaching] = useState({
+    enabled: false,
+    loading: false,
+    saving: false,
+    dialogOpen: false,
+    subjects: '',
+    qualification: 'Institute Owner / Lead Lecturer',
+    experience: 0,
+    address: '',
+    phone: '',
+    description: '',
+  });
 
   // Socket.IO setup for real-time notifications
   useEffect(() => {
@@ -286,11 +305,114 @@ const Teachers = () => {
     }
   };
 
+  const fetchSuperAdminTeacherProfile = async () => {
+    if (!isSuperAdmin) return;
+    try {
+      setSuperAdminTeaching((prev) => ({ ...prev, loading: true }));
+      const token = localStorage.getItem('token');
+      if (!token) return;
+      const res = await fetch(`${getBackendUrl()}/api/teachers/super-admin-profile`, {
+        headers: { Authorization: `Bearer ${token}` },
+      });
+      if (res.ok) {
+        const json = await res.json();
+        const p = json.profile || {};
+        setSuperAdminTeaching((prev) => ({
+          ...prev,
+          enabled: Boolean(json.enabled),
+          subjects: p.subjects || prev.subjects || '',
+          qualification: p.qualification || 'Institute Owner / Lead Lecturer',
+          experience: Number(p.experience) || 0,
+          address: p.address || '',
+          phone: p.phone || '',
+          description: p.description || '',
+          loading: false,
+        }));
+      } else {
+        setSuperAdminTeaching((prev) => ({ ...prev, loading: false }));
+      }
+    } catch (err) {
+      console.error('Error loading Super Admin teaching profile:', err);
+      setSuperAdminTeaching((prev) => ({ ...prev, loading: false }));
+    }
+  };
+
+  const handleToggleSuperAdminTeaching = async (nextEnabled) => {
+    if (nextEnabled) {
+      setSuperAdminTeaching((prev) => ({ ...prev, dialogOpen: true }));
+      return;
+    }
+    try {
+      setSuperAdminTeaching((prev) => ({ ...prev, saving: true }));
+      const token = localStorage.getItem('token');
+      const res = await fetch(`${getBackendUrl()}/api/teachers/super-admin-profile`, {
+        method: 'PUT',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${token}`,
+        },
+        body: JSON.stringify({ enabled: false }),
+      });
+      const json = await res.json().catch(() => ({}));
+      if (!res.ok || !json.success) {
+        throw new Error(json.message || 'Could not disable Super Admin teaching mode');
+      }
+      setSuperAdminTeaching((prev) => ({ ...prev, enabled: false, saving: false }));
+      setSnackbar({ open: true, message: json.message || 'Super Admin teaching profile disabled.', severity: 'info' });
+      fetchTeachers();
+    } catch (err) {
+      setSuperAdminTeaching((prev) => ({ ...prev, saving: false }));
+      setSnackbar({ open: true, message: err.message || 'Failed to update profile', severity: 'error' });
+    }
+  };
+
+  const handleSaveSuperAdminTeachingProfile = async () => {
+    if (!String(superAdminTeaching.subjects || '').trim()) {
+      setSnackbar({ open: true, message: 'Please select your primary teaching subject.', severity: 'error' });
+      return;
+    }
+    try {
+      setSuperAdminTeaching((prev) => ({ ...prev, saving: true }));
+      const token = localStorage.getItem('token');
+      const res = await fetch(`${getBackendUrl()}/api/teachers/super-admin-profile`, {
+        method: 'PUT',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${token}`,
+        },
+        body: JSON.stringify({
+          enabled: true,
+          subjects: superAdminTeaching.subjects,
+          qualification: superAdminTeaching.qualification,
+          experience: Number(superAdminTeaching.experience) || 0,
+          address: superAdminTeaching.address,
+          phone: superAdminTeaching.phone,
+          description: superAdminTeaching.description,
+        }),
+      });
+      const json = await res.json().catch(() => ({}));
+      if (!res.ok || !json.success) {
+        throw new Error(json.message || 'Could not save Super Admin teaching profile');
+      }
+      setSuperAdminTeaching((prev) => ({ ...prev, enabled: true, saving: false, dialogOpen: false }));
+      setSnackbar({
+        open: true,
+        message: json.message || 'Super Admin teaching profile enabled (100% Institute Revenue)!',
+        severity: 'success',
+      });
+      fetchTeachers();
+    } catch (err) {
+      setSuperAdminTeaching((prev) => ({ ...prev, saving: false }));
+      setSnackbar({ open: true, message: err.message || 'Failed to save teaching profile', severity: 'error' });
+    }
+  };
+
   // Load teachers on component mount
   useEffect(() => {
     fetchTeachers();
     if (isSuperAdmin) {
       fetchTeacherRequests();
+      fetchSuperAdminTeacherProfile();
     } else {
       fetchMyRequests();
     }
@@ -500,6 +622,15 @@ const Teachers = () => {
         qualification: teacher.qualification || '',
         experience: teacher.experience || 0,
         description: teacher.description || '',
+        institute_share_type: teacher.institute_share_type || 'percentage',
+        institute_share_percentage:
+          teacher.institute_share_percentage !== undefined && teacher.institute_share_percentage !== null
+            ? Number(teacher.institute_share_percentage)
+            : (orgSettings?.defaultInstituteShare ?? 20),
+        monthly_rental:
+          teacher.monthly_rental !== undefined && teacher.monthly_rental !== null
+            ? Number(teacher.monthly_rental)
+            : 0,
         profileImage: null,
       });
       const rawPic = teacher.profile_picture;
@@ -522,6 +653,9 @@ const Teachers = () => {
         qualification: '',
         experience: 0,
         description: '',
+        institute_share_type: 'percentage',
+        institute_share_percentage: orgSettings?.defaultInstituteShare ?? 20,
+        monthly_rental: 0,
         profileImage: null,
       });
       setImagePreview(null);
@@ -548,6 +682,9 @@ const Teachers = () => {
       qualification: '',
       experience: 0,
       description: '',
+      institute_share_type: 'percentage',
+      institute_share_percentage: orgSettings?.defaultInstituteShare ?? 20,
+      monthly_rental: 0,
       profileImage: null,
     });
     setImagePreview(null);
@@ -591,6 +728,19 @@ const Teachers = () => {
     }
     if (!qualVal) {
       errs.qualification = 'Qualification is required';
+    }
+    const shareType = form.institute_share_type || 'percentage';
+    if (shareType === 'percentage' || shareType === 'both') {
+      const pct = Number(form.institute_share_percentage);
+      if (Number.isNaN(pct) || pct < 0 || pct > 100) {
+        errs.institute_share_percentage = 'Institute share must be between 0% and 100%';
+      }
+    }
+    if (shareType === 'rental' || shareType === 'both') {
+      const rentalAmt = Number(form.monthly_rental);
+      if (Number.isNaN(rentalAmt) || rentalAmt <= 0) {
+        errs.monthly_rental = 'Please enter a valid monthly rental amount greater than 0';
+      }
     }
 
     setFormErrors(errs);
@@ -926,6 +1076,168 @@ const Teachers = () => {
                 },
               }}
             />
+
+            {/* Institute Share / Revenue-Sharing Terms */}
+            <Box
+              sx={{
+                p: 2.25,
+                borderRadius: '12px',
+                backgroundColor: darkMode ? 'rgba(99, 102, 241, 0.08)' : '#F8FAFC',
+                border: `1px solid ${darkMode ? 'rgba(129, 140, 248, 0.28)' : '#CBD5E1'}`,
+                display: 'flex',
+                flexDirection: 'column',
+                gap: 2,
+              }}
+            >
+              <Box>
+                <Typography
+                  variant="subtitle2"
+                  sx={{ fontWeight: 700, color: darkMode ? '#E2E8F0' : '#0F172A' }}
+                >
+                  Institute Share Terms
+                </Typography>
+                <Typography
+                  variant="caption"
+                  sx={{ color: darkMode ? '#94A3B8' : '#64748B', display: 'block' }}
+                >
+                  Choose how the institute earns its share from this teacher (Super Admin revenue is calculated from all teachers&apos; institute shares).
+                </Typography>
+              </Box>
+
+              <FormControl fullWidth required>
+                <InputLabel sx={{ color: darkMode ? '#b0b0b0' : '#546e7a' }}>
+                  Institute Share Type
+                </InputLabel>
+                <Select
+                  value={form.institute_share_type || 'percentage'}
+                  label="Institute Share Type *"
+                  onChange={(e) => {
+                    const nextType = e.target.value;
+                    setForm((prev) => ({
+                      ...prev,
+                      institute_share_type: nextType,
+                      institute_share_percentage:
+                        nextType === 'owner'
+                          ? 100
+                          : nextType === 'rental'
+                            ? 0
+                            : (Number(prev.institute_share_percentage) || (orgSettings?.defaultInstituteShare ?? 20)),
+                      monthly_rental:
+                        nextType === 'owner' || nextType === 'percentage'
+                          ? 0
+                          : (Number(prev.monthly_rental) || 0),
+                    }));
+                    setFormErrors((prev) => ({
+                      ...prev,
+                      institute_share_percentage: '',
+                      monthly_rental: '',
+                    }));
+                  }}
+                  MenuProps={{
+                    PaperProps: {
+                      sx: {
+                        backgroundColor: darkMode ? '#0F172A' : '#FFFFFF',
+                        color: darkMode ? '#F8FAFC' : '#0F172A',
+                        border: `1px solid ${darkMode ? 'rgba(148, 163, 184, 0.24)' : '#E2E8F0'}`,
+                      },
+                    },
+                  }}
+                  sx={{
+                    '& .MuiSelect-select': {
+                      color: darkMode ? '#ffffff' : '#2c3e50',
+                    },
+                  }}
+                >
+                  <MenuItem value="percentage">Monthly Revenue (%) — Percentage of Student Fees</MenuItem>
+                  <MenuItem value="rental">Monthly Rental — Fixed Monthly Amount ({orgSettings?.currency || 'LKR'})</MenuItem>
+                  <MenuItem value="both">Monthly Revenue (%) + Monthly Rental</MenuItem>
+                  <MenuItem value="owner">Institute Owner / Super Admin — 100% Institute Revenue</MenuItem>
+                </Select>
+              </FormControl>
+
+              {form.institute_share_type === 'owner' && (
+                <Alert
+                  severity="info"
+                  sx={{
+                    borderRadius: '10px',
+                    py: 0.5,
+                    backgroundColor: darkMode ? 'rgba(16, 185, 129, 0.14)' : '#ECFDF5',
+                    color: darkMode ? '#A7F3D0' : '#065F46',
+                    border: `1px solid ${darkMode ? 'rgba(16, 185, 129, 0.35)' : '#A7F3D0'}`,
+                    '& .MuiAlert-icon': { color: '#10B981' },
+                  }}
+                >
+                  <strong>100% Institute Revenue:</strong> All student fees collected from this owner / Super Admin teacher&apos;s classes go directly to Super Admin revenue (Teacher Payout: {orgSettings?.currency || 'LKR'} 0).
+                </Alert>
+              )}
+
+              <Grid container spacing={2}>
+                {(form.institute_share_type === 'percentage' || form.institute_share_type === 'both') && (
+                  <Grid item xs={12} sm={form.institute_share_type === 'both' ? 6 : 12}>
+                    <TextField
+                      fullWidth
+                      required
+                      label="Institute Share (%)"
+                      type="number"
+                      value={form.institute_share_percentage}
+                      onChange={(e) => {
+                        const raw = e.target.value;
+                        setForm((prev) => ({
+                          ...prev,
+                          institute_share_percentage: raw === '' ? '' : Number(raw),
+                        }));
+                        if (formErrors.institute_share_percentage) {
+                          setFormErrors((prev) => ({ ...prev, institute_share_percentage: '' }));
+                        }
+                      }}
+                      inputProps={{ min: 0, max: 100, step: 0.5 }}
+                      error={!!formErrors.institute_share_percentage}
+                      helperText={
+                        formErrors.institute_share_percentage ||
+                        `Institute takes ${Number(form.institute_share_percentage) || 0}% of student fees (Teacher keeps ${Math.max(0, 100 - (Number(form.institute_share_percentage) || 0))}%)`
+                      }
+                      sx={{
+                        '& .MuiInputBase-input': { color: darkMode ? '#ffffff' : '#2c3e50' },
+                        '& .MuiInputLabel-root': { color: darkMode ? '#b0b0b0' : '#546e7a' },
+                      }}
+                    />
+                  </Grid>
+                )}
+
+                {(form.institute_share_type === 'rental' || form.institute_share_type === 'both') && (
+                  <Grid item xs={12} sm={form.institute_share_type === 'both' ? 6 : 12}>
+                    <TextField
+                      fullWidth
+                      required
+                      label={`Monthly Rental (${orgSettings?.currency || 'LKR'})`}
+                      type="number"
+                      value={form.monthly_rental}
+                      onChange={(e) => {
+                        const raw = e.target.value;
+                        setForm((prev) => ({
+                          ...prev,
+                          monthly_rental: raw === '' ? '' : Number(raw),
+                        }));
+                        if (formErrors.monthly_rental) {
+                          setFormErrors((prev) => ({ ...prev, monthly_rental: '' }));
+                        }
+                      }}
+                      inputProps={{ min: 0, step: 500 }}
+                      error={!!formErrors.monthly_rental}
+                      helperText={
+                        formErrors.monthly_rental ||
+                        `Fixed ${orgSettings?.currency || 'LKR'} ${(Number(form.monthly_rental) || 0).toLocaleString()} / month institute revenue`
+                      }
+                      sx={{
+                        '& .MuiInputBase-input': { color: darkMode ? '#ffffff' : '#2c3e50' },
+                        '& .MuiInputLabel-root': { color: darkMode ? '#b0b0b0' : '#546e7a' },
+                      }}
+                    />
+                  </Grid>
+                )}
+              </Grid>
+            </Box>
+
             <TextField
               fullWidth
               label="Description"
@@ -1137,6 +1449,17 @@ const Teachers = () => {
               qualification: form.qualification,
               experience: form.experience,
               description: form.description || '',
+              institute_share_type: form.institute_share_type || 'percentage',
+              institute_share_percentage:
+                form.institute_share_type === 'owner'
+                  ? 100
+                  : form.institute_share_type === 'rental'
+                    ? 0
+                    : (Number(form.institute_share_percentage) || 0),
+              monthly_rental:
+                form.institute_share_type === 'owner' || form.institute_share_type === 'percentage'
+                  ? 0
+                  : (Number(form.monthly_rental) || 0),
             }
           })
         });
@@ -1168,6 +1491,25 @@ const Teachers = () => {
       formData.append('qualification', form.qualification);
       formData.append('experience', form.experience.toString());
       formData.append('description', form.description || '');
+      formData.append('institute_share_type', form.institute_share_type || 'percentage');
+      formData.append(
+        'institute_share_percentage',
+        String(
+          form.institute_share_type === 'owner'
+            ? 100
+            : form.institute_share_type === 'rental'
+              ? 0
+              : (Number(form.institute_share_percentage) || 0)
+        )
+      );
+      formData.append(
+        'monthly_rental',
+        String(
+          form.institute_share_type === 'owner' || form.institute_share_type === 'percentage'
+            ? 0
+            : (Number(form.monthly_rental) || 0)
+        )
+      );
 
       if (form.profileImage) {
         formData.append('id_card', form.profileImage);
@@ -1415,6 +1757,87 @@ const Teachers = () => {
           </Button>
         </Box>
       </Box>
+
+      {/* Super Admin Also Teaches Card (reuses existing Super Admin account, 100% Institute Revenue) */}
+      {isSuperAdmin && (
+        <Paper
+          elevation={0}
+          sx={{
+            p: 2.25,
+            mb: 3,
+            backgroundColor: darkMode ? '#1E293B' : '#FFFFFF',
+            borderRadius: '16px',
+            border: `1px solid ${
+              superAdminTeaching.enabled
+                ? (darkMode ? 'rgba(16, 185, 129, 0.45)' : '#6EE7B7')
+                : (darkMode ? 'rgba(148, 163, 184, 0.16)' : '#E2E8F0')
+            }`,
+            display: 'flex',
+            flexDirection: { xs: 'column', md: 'row' },
+            alignItems: { xs: 'flex-start', md: 'center' },
+            justifyContent: 'space-between',
+            gap: 2,
+          }}
+        >
+          <Box>
+            <Box sx={{ display: 'flex', alignItems: 'center', gap: 1, flexWrap: 'wrap' }}>
+              <Typography variant="subtitle1" sx={{ fontWeight: 700, color: darkMode ? '#F8FAFC' : '#0F172A' }}>
+                Super Admin Also Teaches Classes
+              </Typography>
+              <Chip
+                size="small"
+                label={superAdminTeaching.enabled ? 'Active • 100% Institute Revenue' : 'Off'}
+                sx={{
+                  fontWeight: 700,
+                  fontSize: '0.72rem',
+                  borderRadius: '8px',
+                  backgroundColor: superAdminTeaching.enabled
+                    ? (darkMode ? 'rgba(16, 185, 129, 0.2)' : '#D1FAE5')
+                    : (darkMode ? 'rgba(148, 163, 184, 0.16)' : '#F1F5F9'),
+                  color: superAdminTeaching.enabled
+                    ? (darkMode ? '#6EE7B7' : '#065F46')
+                    : (darkMode ? '#94A3B8' : '#64748B'),
+                }}
+              />
+            </Box>
+            <Typography variant="body2" sx={{ color: darkMode ? '#94A3B8' : '#64748B', mt: 0.35 }}>
+              {superAdminTeaching.enabled
+                ? `Your Super Admin account (${currentUser?.name || currentUser?.email}) is listed as an active teacher (${superAdminTeaching.subjects || 'General'}). 100% of fees from your classes go directly to Super Admin revenue — no second account needed.`
+                : 'Turn this on if you (the Super Admin / Owner) also conduct classes. Uses your existing login & email and counts 100% of your class fees as Institute Revenue.'}
+            </Typography>
+          </Box>
+          <Box sx={{ display: 'flex', alignItems: 'center', gap: 1.5, flexShrink: 0 }}>
+            {superAdminTeaching.enabled && (
+              <Button
+                size="small"
+                variant="outlined"
+                onClick={() => setSuperAdminTeaching((prev) => ({ ...prev, dialogOpen: true }))}
+                sx={{
+                  borderRadius: '10px',
+                  textTransform: 'none',
+                  fontWeight: 600,
+                  borderColor: darkMode ? 'rgba(129, 140, 248, 0.45)' : '#C7D2FE',
+                  color: darkMode ? '#A5B4FC' : '#4F46E5',
+                }}
+              >
+                Edit Teaching Profile
+              </Button>
+            )}
+            <FormControlLabel
+              control={
+                <Switch
+                  checked={superAdminTeaching.enabled}
+                  disabled={superAdminTeaching.loading || superAdminTeaching.saving}
+                  onChange={(e) => handleToggleSuperAdminTeaching(e.target.checked)}
+                  color="success"
+                />
+              }
+              label={superAdminTeaching.enabled ? 'Enabled' : 'Enable'}
+              sx={{ m: 0, '& .MuiFormControlLabel-label': { fontWeight: 600, fontSize: '0.88rem', color: darkMode ? '#E2E8F0' : '#1E293B' } }}
+            />
+          </Box>
+        </Paper>
+      )}
 
       {/* Super Admin Pending Teacher Permission Requests */}
       {isSuperAdmin && (() => {
@@ -1778,6 +2201,7 @@ const Teachers = () => {
                 { key: 'Subjects', label: t('teachers.subjects'), minWidth: '110px' },
                 { key: 'Qualification', label: t('teachers.qualification'), minWidth: '110px' },
                 { key: 'Experience', label: t('teachers.experience'), minWidth: '90px' },
+                { key: 'InstituteShare', label: 'Institute Share', minWidth: '140px' },
                 { key: 'Actions', label: t('common.actions'), minWidth: '90px', align: 'center' },
               ].map((col) => (
                 <TableCell
@@ -1805,7 +2229,7 @@ const Teachers = () => {
             {loading ? (
               <TableRow>
                 <TableCell 
-                  colSpan={8} 
+                  colSpan={9} 
                   align="center"
                   sx={{ 
                     py: { xs: 4, sm: 8 },
@@ -1819,7 +2243,7 @@ const Teachers = () => {
             ) : paginatedTeachers.length === 0 ? (
               <TableRow>
                 <TableCell 
-                  colSpan={8} 
+                  colSpan={9} 
                   align="center"
                   sx={{ 
                     py: { xs: 4, sm: 8 },
@@ -1852,7 +2276,22 @@ const Teachers = () => {
                       fontSize: '0.875rem',
                     }}
                   >
-                    {String(teacher.name || '')}
+                    <Box sx={{ display: 'flex', alignItems: 'center', gap: 1, flexWrap: 'wrap' }}>
+                      <span>{String(teacher.name || '')}</span>
+                      {teacher.is_super_admin_teacher && (
+                        <Chip
+                          size="small"
+                          label="Super Admin"
+                          sx={{
+                            height: 20,
+                            fontSize: '0.68rem',
+                            fontWeight: 700,
+                            backgroundColor: darkMode ? 'rgba(16, 185, 129, 0.2)' : '#D1FAE5',
+                            color: darkMode ? '#6EE7B7' : '#065F46',
+                          }}
+                        />
+                      )}
+                    </Box>
                   </TableCell>
                   <TableCell 
                     sx={{ 
@@ -1949,6 +2388,51 @@ const Teachers = () => {
                   >
                     {teacher.experience ? `${teacher.experience} years` : '-'}
                   </TableCell>
+                  <TableCell sx={{ py: 1.75 }}>
+                    {(() => {
+                      const shareType = teacher.is_super_admin_teacher ? 'owner' : (teacher.institute_share_type || 'percentage');
+                      const pct = Number(teacher.institute_share_percentage ?? (orgSettings?.defaultInstituteShare ?? 20));
+                      const rentalAmt = Number(teacher.monthly_rental || 0);
+                      const cur = orgSettings?.currency || 'LKR';
+                      const label =
+                        shareType === 'owner'
+                          ? 'Owner (100%)'
+                          : shareType === 'rental'
+                            ? `${cur} ${rentalAmt.toLocaleString()} / mo`
+                            : shareType === 'both'
+                              ? `${pct}% + ${cur} ${rentalAmt.toLocaleString()}/mo`
+                              : `${pct}% Revenue`;
+                      const chipBg =
+                        shareType === 'owner'
+                          ? (darkMode ? 'rgba(16, 185, 129, 0.22)' : '#D1FAE5')
+                          : shareType === 'rental'
+                            ? (darkMode ? 'rgba(13, 148, 136, 0.2)' : '#CCFBF1')
+                            : shareType === 'both'
+                              ? (darkMode ? 'rgba(245, 158, 11, 0.2)' : '#FEF3C7')
+                              : (darkMode ? 'rgba(99, 102, 241, 0.2)' : '#EEF2FF');
+                      const chipColor =
+                        shareType === 'owner'
+                          ? (darkMode ? '#6EE7B7' : '#065F46')
+                          : shareType === 'rental'
+                            ? (darkMode ? '#5EEAD4' : '#0F766E')
+                            : shareType === 'both'
+                              ? (darkMode ? '#FCD34D' : '#B45309')
+                              : (darkMode ? '#A5B4FC' : '#4338CA');
+                      return (
+                        <Chip
+                          size="small"
+                          label={label}
+                          sx={{
+                            fontWeight: 700,
+                            fontSize: '0.73rem',
+                            borderRadius: '8px',
+                            backgroundColor: chipBg,
+                            color: chipColor,
+                          }}
+                        />
+                      );
+                    })()}
+                  </TableCell>
                   <TableCell align="center" sx={{ py: 1.75, borderColor: darkMode ? 'rgba(148, 163, 184, 0.12)' : '#E2E8F0' }}>
                     <Box sx={{ 
                       display: 'flex', 
@@ -1957,7 +2441,11 @@ const Teachers = () => {
                       flexWrap: 'wrap'
                     }}>
                       <IconButton 
-                        onClick={() => handleOpenDialog(teacher)} 
+                        onClick={() =>
+                          teacher.is_super_admin_teacher
+                            ? setSuperAdminTeaching((prev) => ({ ...prev, dialogOpen: true }))
+                            : handleOpenDialog(teacher)
+                        }
                         sx={{ 
                           color: darkMode ? 'var(--org-primary-light, #818CF8)' : 'var(--org-primary, #4F46E5)',
                           backgroundColor: darkMode ? 'var(--org-primary-soft, rgba(129, 140, 248, 0.14))' : 'var(--org-primary-soft, #EEF2FF)',
@@ -1970,20 +2458,22 @@ const Teachers = () => {
                       >
                         <EditIcon fontSize="small" />
                       </IconButton>
-                      <IconButton 
-                        onClick={() => handleDelete(teacher.id)} 
-                        sx={{ 
-                          color: '#EF4444',
-                          backgroundColor: darkMode ? 'rgba(239, 68, 68, 0.14)' : '#FEF2F2',
-                          borderRadius: '8px',
-                          '&:hover': {
-                            backgroundColor: darkMode ? 'rgba(239, 68, 68, 0.24)' : '#FEE2E2',
-                          },
-                        }}
-                        size="small"
-                      >
-                        <DeleteIcon fontSize="small" />
-                      </IconButton>
+                      {!teacher.is_super_admin_teacher && (
+                        <IconButton 
+                          onClick={() => handleDelete(teacher.id)} 
+                          sx={{ 
+                            color: '#EF4444',
+                            backgroundColor: darkMode ? 'rgba(239, 68, 68, 0.14)' : '#FEF2F2',
+                            borderRadius: '8px',
+                            '&:hover': {
+                              backgroundColor: darkMode ? 'rgba(239, 68, 68, 0.24)' : '#FEE2E2',
+                            },
+                          }}
+                          size="small"
+                        >
+                          <DeleteIcon fontSize="small" />
+                        </IconButton>
+                      )}
                     </Box>
                   </TableCell>
                 </TableRow>
@@ -2655,6 +3145,144 @@ const Teachers = () => {
           </Button>
         </DialogActions>
       </Dialog>
+
+      {/* Super Admin Teaching Profile Dialog */}
+      {isSuperAdmin && (
+        <Dialog
+          open={superAdminTeaching.dialogOpen}
+          onClose={() => !superAdminTeaching.saving && setSuperAdminTeaching((prev) => ({ ...prev, dialogOpen: false }))}
+          maxWidth="sm"
+          fullWidth
+          PaperProps={{
+            sx: {
+              borderRadius: '16px',
+              backgroundColor: darkMode ? '#1E293B' : '#FFFFFF',
+              color: darkMode ? '#F8FAFC' : '#0F172A',
+              border: `1px solid ${darkMode ? 'rgba(148, 163, 184, 0.2)' : '#E2E8F0'}`,
+            },
+          }}
+        >
+          <DialogTitle sx={{ fontWeight: 700, borderBottom: `1px solid ${darkMode ? 'rgba(148, 163, 184, 0.16)' : '#E2E8F0'}` }}>
+            Super Admin Teaching Profile
+          </DialogTitle>
+          <DialogContent sx={{ pt: '20px !important', display: 'flex', flexDirection: 'column', gap: 2 }}>
+            <Alert
+              severity="success"
+              sx={{
+                borderRadius: '10px',
+                backgroundColor: darkMode ? 'rgba(16, 185, 129, 0.14)' : '#ECFDF5',
+                color: darkMode ? '#A7F3D0' : '#065F46',
+              }}
+            >
+              Uses your existing Super Admin account (<strong>{currentUser?.email}</strong>). <strong>100% of student fees</strong> from classes assigned to you are counted as Institute / Super Admin Revenue.
+            </Alert>
+
+            <FormControl fullWidth size="small" required>
+              <InputLabel sx={{ color: darkMode ? '#94A3B8' : '#475569' }}>Primary Subject</InputLabel>
+              <Select
+                value={superAdminTeaching.subjects}
+                label="Primary Subject *"
+                onChange={(e) => setSuperAdminTeaching((prev) => ({ ...prev, subjects: e.target.value }))}
+                MenuProps={{
+                  PaperProps: {
+                    sx: {
+                      backgroundColor: darkMode ? '#0F172A' : '#FFFFFF',
+                      color: darkMode ? '#F8FAFC' : '#0F172A',
+                    },
+                  },
+                }}
+                sx={{ '& .MuiSelect-select': { color: darkMode ? '#F8FAFC' : '#0F172A' } }}
+              >
+                {Array.from(new Set([...(orgSettings.subjects || []), ...(superAdminTeaching.subjects ? [superAdminTeaching.subjects] : [])])).map((subj) => (
+                  <MenuItem key={subj} value={subj}>{subj}</MenuItem>
+                ))}
+              </Select>
+            </FormControl>
+
+            <TextField
+              fullWidth
+              size="small"
+              label="Qualification"
+              value={superAdminTeaching.qualification}
+              onChange={(e) => setSuperAdminTeaching((prev) => ({ ...prev, qualification: e.target.value }))}
+              InputProps={{ sx: { color: darkMode ? '#F8FAFC' : '#0F172A' } }}
+              InputLabelProps={{ sx: { color: darkMode ? '#94A3B8' : '#475569' } }}
+            />
+
+            <Grid container spacing={2}>
+              <Grid item xs={12} sm={6}>
+                <TextField
+                  fullWidth
+                  size="small"
+                  type="number"
+                  label="Experience (years)"
+                  inputProps={{ min: 0 }}
+                  value={superAdminTeaching.experience}
+                  onChange={(e) => setSuperAdminTeaching((prev) => ({ ...prev, experience: Math.max(0, parseInt(e.target.value, 10) || 0) }))}
+                  InputProps={{ sx: { color: darkMode ? '#F8FAFC' : '#0F172A' } }}
+                  InputLabelProps={{ sx: { color: darkMode ? '#94A3B8' : '#475569' } }}
+                />
+              </Grid>
+              <Grid item xs={12} sm={6}>
+                <TextField
+                  fullWidth
+                  size="small"
+                  label="Phone"
+                  value={superAdminTeaching.phone}
+                  onChange={(e) => setSuperAdminTeaching((prev) => ({ ...prev, phone: e.target.value }))}
+                  InputProps={{ sx: { color: darkMode ? '#F8FAFC' : '#0F172A' } }}
+                  InputLabelProps={{ sx: { color: darkMode ? '#94A3B8' : '#475569' } }}
+                />
+              </Grid>
+            </Grid>
+
+            <TextField
+              fullWidth
+              size="small"
+              label="Address"
+              value={superAdminTeaching.address}
+              onChange={(e) => setSuperAdminTeaching((prev) => ({ ...prev, address: e.target.value }))}
+              InputProps={{ sx: { color: darkMode ? '#F8FAFC' : '#0F172A' } }}
+              InputLabelProps={{ sx: { color: darkMode ? '#94A3B8' : '#475569' } }}
+            />
+
+            <TextField
+              fullWidth
+              size="small"
+              multiline
+              minRows={2}
+              label="Short Teaching Bio (Optional)"
+              value={superAdminTeaching.description}
+              onChange={(e) => setSuperAdminTeaching((prev) => ({ ...prev, description: e.target.value }))}
+              InputProps={{ sx: { color: darkMode ? '#F8FAFC' : '#0F172A' } }}
+              InputLabelProps={{ sx: { color: darkMode ? '#94A3B8' : '#475569' } }}
+            />
+          </DialogContent>
+          <DialogActions sx={{ px: 3, pb: 2.5, gap: 1 }}>
+            <Button
+              color="inherit"
+              disabled={superAdminTeaching.saving}
+              onClick={() => setSuperAdminTeaching((prev) => ({ ...prev, dialogOpen: false }))}
+              sx={{ borderRadius: '10px', textTransform: 'none' }}
+            >
+              Cancel
+            </Button>
+            <Button
+              variant="contained"
+              disabled={superAdminTeaching.saving}
+              onClick={handleSaveSuperAdminTeachingProfile}
+              sx={{
+                borderRadius: '10px',
+                textTransform: 'none',
+                fontWeight: 700,
+                background: 'linear-gradient(135deg, #10B981 0%, #059669 100%)',
+              }}
+            >
+              {superAdminTeaching.saving ? 'Saving...' : 'Save & Enable Teaching'}
+            </Button>
+          </DialogActions>
+        </Dialog>
+      )}
 
       {/* Teacher Admin Assignment Dialog */}
       <TeacherAdminAssignmentDialog
