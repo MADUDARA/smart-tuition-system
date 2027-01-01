@@ -422,25 +422,36 @@ const fetchLiveInstituteRevenue = async ({ months = 6, year = null } = {}) => {
 
   const [paymentRows] = await sequelize.query(`
     SELECT
-      COALESCE(date, created_at) AS tx_date,
-      CAST(amount AS NUMERIC) AS amount,
-      class_id,
-      COALESCE(source, 'manual') AS source
-    FROM financial_transactions
-    WHERE LOWER(COALESCE(transaction_type, '')) IN ('revenue', 'income', 'payment', 'credit')
-      AND COALESCE(status, 'completed') = 'completed'
-      AND amount IS NOT NULL
-      AND amount > 0
+      COALESCE(ft.date, ft.created_at) AS tx_date,
+      CAST(ft.amount AS NUMERIC) AS amount,
+      ft.class_id,
+      COALESCE(ft.source, 'manual') AS source
+    FROM financial_transactions ft
+    WHERE LOWER(COALESCE(ft.transaction_type, '')) IN ('revenue', 'income', 'payment', 'credit')
+      AND COALESCE(ft.status, 'completed') = 'completed'
+      AND ft.amount IS NOT NULL
+      AND ft.amount > 0
     UNION ALL
     SELECT
-      COALESCE(payment_date::timestamp, approved_at, created_at) AS tx_date,
-      CAST(amount AS NUMERIC) AS amount,
-      class_id,
+      COALESCE(pr.payment_date::timestamp, pr.approved_at, pr.created_at) AS tx_date,
+      CAST(pr.amount AS NUMERIC) AS amount,
+      pr.class_id,
       'payment_request' AS source
-    FROM payment_requests
-    WHERE status = 'approved'
-      AND amount IS NOT NULL
-      AND amount > 0
+    FROM payment_requests pr
+    WHERE pr.status = 'approved'
+      AND pr.amount IS NOT NULL
+      AND pr.amount > 0
+      AND NOT EXISTS (
+        SELECT 1
+        FROM financial_transactions ft2
+        WHERE LOWER(COALESCE(ft2.transaction_type, '')) IN ('revenue', 'income', 'payment', 'credit')
+          AND COALESCE(ft2.status, 'completed') = 'completed'
+          AND ft2.student_id = pr.student_id
+          AND ft2.class_id = pr.class_id
+          AND CAST(ft2.amount AS NUMERIC) = CAST(pr.amount AS NUMERIC)
+          AND DATE_TRUNC('month', COALESCE(ft2.date, ft2.created_at)) =
+              DATE_TRUNC('month', COALESCE(pr.payment_date::timestamp, pr.approved_at, pr.created_at))
+      )
   `);
 
   return computeInstituteRevenueFromRecords({
