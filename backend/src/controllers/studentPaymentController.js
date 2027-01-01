@@ -1,6 +1,12 @@
-const { FinancialTransaction, TransactionCategory, User, Classes, OrganizationSetting } = require('../models');
+const { FinancialTransaction, TransactionCategory, User, Classes, OrganizationSetting, sequelize } = require('../models');
 const { Op } = require('sequelize');
 const { notifySubAdminAction } = require('../services/subAdminAuditNotificationService');
+const {
+    round2,
+    normalizeTeacherShareConfig,
+    getDefaultInstituteShare,
+    fetchLiveInstituteRevenue,
+} = require('../services/instituteRevenueService');
 
 const generateReceiptNumber = () => {
     const now = new Date();
@@ -351,19 +357,101 @@ const getAllStudentPayments = async (req, res) => {
                 COALESCE(SUM(amount) FILTER (WHERE status = 'completed'), 0) AS total_collected,
                 COALESCE(SUM(amount) FILTER (WHERE status = 'completed' AND DATE(COALESCE(date, created_at)) = CURRENT_DATE), 0) AS today_collected,
                 COALESCE(SUM(amount) FILTER (WHERE status = 'completed' AND DATE_TRUNC('month', COALESCE(date, created_at)) = DATE_TRUNC('month', CURRENT_DATE)), 0) AS month_collected,
-                COALESCE(SUM(amount) FILTER (WHERE status = 'completed' AND payment_method = 'cash'), 0) AS cash_total,
-                COALESCE(SUM(amount) FILTER (WHERE status = 'completed' AND payment_method = 'bank_transfer'), 0) AS bank_total,
-                COALESCE(SUM(amount) FILTER (WHERE status = 'completed' AND payment_method = 'card'), 0) AS card_total
+                COALESCE(SUM(amount) FILTER (WHERE status = 'completed' AND LOWER(COALESCE(payment_method, '')) LIKE '%cash%'), 0) AS cash_total,
+                COALESCE(SUM(amount) FILTER (WHERE status = 'completed' AND LOWER(COALESCE(payment_method, '')) LIKE '%bank%'), 0) AS bank_total,
+                COALESCE(SUM(amount) FILTER (WHERE status = 'completed' AND (LOWER(COALESCE(payment_method, '')) LIKE '%card%' OR LOWER(COALESCE(payment_method, '')) IN ('visa', 'master', 'mastercard', 'payhere', 'stripe'))), 0) AS card_total
             FROM financial_transactions
             WHERE source = 'student_payment'
         `);
 
         const s = summaryRows[0] || {};
 
+        // Compute Super Admin / Institute Revenue (sum of all teachers' institute shares)
+        let instituteSummary = {
+            totalInstituteRevenue: 0,
+            currentMonthInstituteRevenue: 0,
+            ownerShareTotal: 0,
+            percentageShareTotal: 0,
+            rentalShareTotal: 0,
+        };
+        try {
+            const instData = await fetchLiveInstituteRevenue({ months: 12 });
+            if (instData?.summary) {
+                instituteSummary = instData.summary;
+            }
+        } catch (instErr) {
+            console.warn('Could not compute institute revenue for payments summary:', instErr.message);
+        }
+
+        // Batch-enrich each payment row with its teacher's institute share metadata
+        const plainPayments = payments.rows.map((p) => (typeof p.toJSON === 'function' ? p.toJSON() : p));
+        const classIds = [...new Set(plainPayments.map((p) => p.class_id).filter(Boolean))];
+        const defaultShare = await getDefaultInstituteShare();
+        const classShareMap = new Map();
+
+        if (classIds.length > 0) {
+            try {
+                const [classShareRows] = await sequelize.query(
+                    `SELECT
+                        c.class_id,
+                        c.teacher_id,
+                        tu.role AS teacher_role,
+                        CASE
+                            WHEN tu.role = 'superAdmin' THEN 'owner'
+                            ELSE COALESCE(td.institute_share_type, 'percentage')
+                        END AS institute_share_type,
+                        CASE
+                            WHEN tu.role = 'superAdmin' THEN 100
+                            ELSE COALESCE(td.institute_share_percentage, :defaultShare)
+                        END AS institute_share_percentage,
+                        CASE
+                            WHEN tu.role = 'superAdmin' THEN 0
+                            ELSE COALESCE(td.monthly_rental, 0)
+                        END AS monthly_rental
+                     FROM classes c
+                     LEFT JOIN users tu ON tu.id = c.teacher_id
+                     LEFT JOIN teacher_details td ON td.user_id = c.teacher_id
+                     WHERE c.class_id IN (:classIds)`,
+                    { replacements: { classIds, defaultShare } }
+                );
+                for (const row of classShareRows || []) {
+                    classShareMap.set(
+                        String(row.class_id),
+                        normalizeTeacherShareConfig({ ...row, role: row.teacher_role }, defaultShare)
+                    );
+                }
+            } catch (shareErr) {
+                console.warn('Could not batch-enrich payment rows with institute share:', shareErr.message);
+            }
+        }
+
+        const enrichedPayments = plainPayments.map((p) => {
+            const gross = round2(Math.abs(parseFloat(p.amount) || 0));
+            const shareCfg = p.class_id && classShareMap.has(String(p.class_id))
+                ? classShareMap.get(String(p.class_id))
+                : { institute_share_type: 'percentage', institute_share_percentage: defaultShare, monthly_rental: 0 };
+            const isCompleted = String(p.status || '').toLowerCase() === 'completed';
+            const instShare = !isCompleted
+                ? 0
+                : shareCfg.institute_share_type === 'owner'
+                    ? gross
+                    : shareCfg.institute_share_type === 'rental'
+                        ? 0
+                        : round2(gross * (shareCfg.institute_share_percentage / 100));
+            return {
+                ...p,
+                institute_share_type: shareCfg.institute_share_type,
+                institute_share_percentage: shareCfg.institute_share_percentage,
+                monthly_rental: shareCfg.monthly_rental,
+                institute_share_amount: instShare,
+                teacher_payout_amount: isCompleted ? round2(Math.max(0, gross - instShare)) : 0,
+            };
+        });
+
         res.json({
             success: true,
             data: {
-                payments: payments.rows,
+                payments: enrichedPayments,
                 total: payments.count,
                 current_page: parseInt(page),
                 total_pages: Math.ceil(payments.count / parseInt(limit)),
@@ -372,6 +460,13 @@ const getAllStudentPayments = async (req, res) => {
                     totalCollected: parseFloat(s.total_collected || 0),
                     todayCollected: parseFloat(s.today_collected || 0),
                     monthCollected: parseFloat(s.month_collected || 0),
+                    instituteRevenue: round2(instituteSummary.totalInstituteRevenue || 0),
+                    instituteRevenueThisMonth: round2(instituteSummary.currentMonthInstituteRevenue || 0),
+                    instituteShareBreakdown: {
+                        ownerShare: round2(instituteSummary.ownerShareTotal || 0),
+                        percentageShare: round2(instituteSummary.percentageShareTotal || 0),
+                        rentalShare: round2(instituteSummary.rentalShareTotal || 0),
+                    },
                     methodBreakdown: {
                         cash: parseFloat(s.cash_total || 0),
                         bank_transfer: parseFloat(s.bank_total || 0),

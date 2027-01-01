@@ -62,8 +62,9 @@ import { useTheme as useThemeContext } from '../../context/ThemeContext';
 import { useOrganization } from '../../context/OrganizationContext';
 import useRealtimeSync from '../../hooks/useRealtimeSync';
 import MaterialPurchaseRequestsPanel from '../../components/MaterialPurchaseRequestsPanel';
+import { getBackendUrl } from '../../utils/networkConfig';
 
-const API_BASE_URL = 'http://localhost:5000';
+const API_BASE_URL = getBackendUrl();
 
 const PAYMENT_METHODS = [
     { value: 'cash', label: 'Cash', icon: CashIcon },
@@ -135,6 +136,9 @@ const Payments = () => {
         totalCollected: 0,
         todayCollected: 0,
         monthCollected: 0,
+        instituteRevenue: 0,
+        instituteRevenueThisMonth: 0,
+        instituteShareBreakdown: { ownerShare: 0, percentageShare: 0, rentalShare: 0 },
         methodBreakdown: { cash: 0, bank_transfer: 0, card: 0 },
     });
     const [students, setStudents] = useState([]);
@@ -277,7 +281,7 @@ const Payments = () => {
     }, [fetchAllData]);
 
     useRealtimeSync(
-        ['payments', 'finance', 'students', 'classes', 'enrollments', 'free_cards'],
+        ['payments', 'finance', 'students', 'teachers', 'classes', 'enrollments', 'free_cards'],
         () => fetchAllData({ silent: true })
     );
 
@@ -1439,9 +1443,24 @@ const Payments = () => {
                         bg: 'linear-gradient(135deg, var(--org-primary, #4F46E5) 0%, var(--org-primary-light, #6366F1) 100%)',
                     },
                     {
+                        label: 'Institute Revenue',
+                        value: formatCurrency(summary.instituteRevenue || 0),
+                        valueColor: '#10B981',
+                        sub: (() => {
+                            const b = summary.instituteShareBreakdown || {};
+                            const parts = [];
+                            if (b.ownerShare > 0) parts.push(`Owner 100%: ${formatCurrency(b.ownerShare)}`);
+                            if (b.percentageShare > 0 || parts.length === 0) parts.push(`% Share: ${formatCurrency(b.percentageShare || 0)}`);
+                            if (b.rentalShare > 0) parts.push(`Rental: ${formatCurrency(b.rentalShare)}`);
+                            return parts.join(' • ');
+                        })(),
+                        icon: <BankIcon sx={{ color: '#FFFFFF', fontSize: 22 }} />,
+                        bg: 'linear-gradient(135deg, #059669 0%, #10B981 100%)',
+                    },
+                    {
                         label: 'This Month',
                         value: formatCurrency(summary.monthCollected),
-                        sub: 'Current calendar month',
+                        sub: `Institute Share: ${formatCurrency(summary.instituteRevenueThisMonth || 0)}`,
                         icon: <MonthIcon sx={{ color: '#FFFFFF', fontSize: 22 }} />,
                         bg: 'linear-gradient(135deg, #0D9488 0%, #14B8A6 100%)',
                     },
@@ -1454,13 +1473,13 @@ const Payments = () => {
                     },
                     {
                         label: 'By Payment Method',
-                        value: `Cash: ${formatCurrency(summary.methodBreakdown?.cash || 0)}`,
-                        sub: `Bank: ${formatCurrency(summary.methodBreakdown?.bank_transfer || 0)} • Card: ${formatCurrency(summary.methodBreakdown?.card || 0)}`,
+                        value: `Card: ${formatCurrency(summary.methodBreakdown?.card || 0)}`,
+                        sub: `Cash: ${formatCurrency(summary.methodBreakdown?.cash || 0)} • Bank: ${formatCurrency(summary.methodBreakdown?.bank_transfer || 0)}`,
                         icon: <ReceiptIcon sx={{ color: '#FFFFFF', fontSize: 22 }} />,
                         bg: 'linear-gradient(135deg, #D97706 0%, #F59E0B 100%)',
                     },
                 ].map((stat) => (
-                    <Grid item xs={12} sm={6} lg={3} key={stat.label}>
+                    <Grid item xs={12} sm={6} md={4} lg={2.4} key={stat.label}>
                         <Paper elevation={0} sx={{ ...cardSx, p: 2.5, height: '100%' }}>
                             <Box sx={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', mb: 1.5 }}>
                                 <Typography
@@ -1483,6 +1502,7 @@ const Payments = () => {
                                         display: 'flex',
                                         alignItems: 'center',
                                         justifyContent: 'center',
+                                        flexShrink: 0,
                                     }}
                                 >
                                     {stat.icon}
@@ -1493,8 +1513,8 @@ const Payments = () => {
                                 sx={{
                                     fontFamily: "'Plus Jakarta Sans', 'Inter', sans-serif",
                                     fontWeight: 800,
-                                    color: darkMode ? '#F8FAFC' : '#0F172A',
-                                    fontSize: { xs: '1.05rem', sm: '1.15rem' },
+                                    color: stat.valueColor || (darkMode ? '#F8FAFC' : '#0F172A'),
+                                    fontSize: { xs: '1.02rem', sm: '1.1rem' },
                                 }}
                             >
                                 {stat.value}
@@ -1787,7 +1807,26 @@ const Payments = () => {
                                             )}
                                         </TableCell>
                                         <TableCell sx={{ ...cellTextSx, whiteSpace: 'nowrap' }}>
-                                            {formatCurrency(payment.amount)}
+                                            <Typography variant="body2" sx={{ fontWeight: 700, color: darkMode ? '#F8FAFC' : '#0F172A' }}>
+                                                {formatCurrency(payment.amount)}
+                                            </Typography>
+                                            {!isRefunded && payment.institute_share_type && (
+                                                <Typography
+                                                    variant="caption"
+                                                    sx={{
+                                                        display: 'block',
+                                                        color: '#10B981',
+                                                        fontWeight: 600,
+                                                        fontSize: '0.72rem',
+                                                    }}
+                                                >
+                                                    {payment.institute_share_type === 'owner'
+                                                        ? `Institute (100%): ${formatCurrency(payment.institute_share_amount)}`
+                                                        : payment.institute_share_type === 'rental'
+                                                            ? `Rental (${formatCurrency(payment.monthly_rental)}/mo)`
+                                                            : `Institute (${payment.institute_share_percentage}%): ${formatCurrency(payment.institute_share_amount)}`}
+                                                </Typography>
+                                            )}
                                         </TableCell>
                                         <TableCell sx={{ py: 1.75, px: { xs: 1.25, sm: 2 } }}>
                                             <Chip
